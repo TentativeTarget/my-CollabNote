@@ -45,5 +45,8 @@ lerna-debug.log*
 # ─── 本機趣味工具：完整功能測試監控器（單檔案、不提交）───
 /monitor-tests.py
 
+# ─── docs 產出的文檔（團隊內部用，不進版本庫）───
+/docs/*.docx
+
 # pip 缓存被写进项目根目录时产生的目录（缓存路径为空会落到 null）
 /null/
