@@ -1,0 +1,14 @@
+    /* Light mode: map backgrounds to user-selectable --theme-tint */
+    :root { --theme-tint: #FFFFFF; }
+    html:not([data-theme="dark"]) body,
+    html:not([data-theme="dark"]) .app-container,
+    html:not([data-theme="dark"]) .sidebar,
+    html:not([data-theme="dark"]) .editor-panel,
+    html:not([data-theme="dark"]) .finance-sidebar,
+    html:not([data-theme="dark"]) .finance-panel,
+    html:not([data-theme="dark"]) .friends-rail,
+    html:not([data-theme="dark"]) .friends-rail .friends-panel,
+    html:not([data-theme="dark"]) .user-profile-card {
+        background-color: var(--theme-tint) !important;
+        transition: background-color 0.3s ease, color 0.3s ease;
+    }

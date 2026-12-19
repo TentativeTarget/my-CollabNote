@@ -1,0 +1,60 @@
+        /* ═══ 可點元素統一用箭頭光標 ═══
+           在 macOS + Electron 上，光標在「箭頭↔手型」之間頻繁切換時會出現抖動
+           （指針抽搯）。把可點元素的光標統一成箭頭，只在輸入框保留文本光標，
+           大幅減少切換點，既消除抖動，靠 hover 高亮提示仍能看出可點。
+           注意：頁面內大量用類選擇器設了 cursor:pointer（優先級高於元素選擇器），
+           所以這裡必須用 !important 才能蓋住。 */
+        button,
+        a,
+        select,
+        label,
+        summary,
+        [role='button'],
+        [role='tab'],
+        .note-item,
+        .friend-item,
+        .txn-row,
+        .history-item,
+        .profile-menu-item,
+        .profile-logout-item,
+        .friends-toggle-btn,
+        .theme-toggle,
+        .user-profile-trigger,
+        .profile-settings-btn,
+        .tint-swatch,
+        .ledger-item,
+        .workspace-switch-btn,
+        .aa-member-chip,
+        .txn-type,
+        .budget-edit-btn,
+        .budget-empty-btn,
+        .txn-del-btn,
+        .settle-clear-btn,
+        .history-restore-btn,
+        .share-role-btn,
+        .share-remove-btn,
+        .share-invite-btn,
+        .remote-update-badge,
+        .btn-new-note,
+        .btn-new-ledger,
+        .auth-server-reset,
+        .auth-submit,
+        .auth-switch,
+        .auth-remember-label,
+        .friends-requests-toggle,
+        .settle-range button,
+        .finance-period button {
+            cursor: default !important;
+        }
+
+        /* 輸入類仍保留文本光標 */
+        input,
+        textarea,
+        [contenteditable='true'] {
+            cursor: text !important;
+        }
+
+        input[type='checkbox'],
+        input[type='radio'] {
+            cursor: default !important;
+        }

@@ -1,0 +1,1986 @@
+        /* ═══════════ 金融工作區（P1 本地預覽） ═══════════ */
+
+        /* ─── 工作區切換 ─── */
+        .workspace-switch {
+            position: relative;
+            display: flex;
+            gap: 4px;
+            padding: 4px;
+            margin-bottom: 20px;
+            border-radius: 14px;
+            background: #f1f5f9;
+            border: 1px solid #eef2f8;
+        }
+
+        /* 滑動指示塊：淺色主題為白色實心塊，深色主題為亮一層的藍灰 */
+        .workspace-switch-thumb {
+            position: absolute;
+            top: 4px;
+            bottom: 4px;
+            left: 0;
+            width: 0;
+            border-radius: 10px;
+            background: #ffffff;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
+            pointer-events: none;
+        }
+
+        /* 位置與寬度分開過渡：上方切換按鈕保持平滑滑動 */
+        .workspace-switch-thumb.ready {
+            transition: transform 0.3s cubic-bezier(0.34, 1.25, 0.64, 1);
+        }
+
+        .workspace-switch-btn {
+            position: relative;
+            z-index: 1;
+            flex: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            padding: 8px 0;
+            border: 0;
+            border-radius: 10px;
+            background: transparent;
+            color: #64748b;
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: color 0.22s ease;
+        }
+
+        .workspace-switch-btn i {
+            font-size: 12px;
+            transition: transform 0.28s cubic-bezier(0.34, 1.3, 0.64, 1);
+        }
+
+        .workspace-switch-btn:hover {
+            color: #334155;
+        }
+
+        .workspace-switch-btn.active {
+            background: transparent;
+            color: #2563eb;
+            box-shadow: none;
+        }
+
+        .workspace-switch-btn.active i {
+            transform: scale(1.12);
+        }
+
+        [data-theme="dark"] .workspace-switch-thumb {
+            background: #26385a;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+        }
+
+        /* 側欄內容區：與標題一致的橫向切換（兩塊同時平移、一進一出） */
+        .sidebar-slide {
+            position: absolute;
+            left: 20px;
+            right: 16px;
+            top: 76px;
+            bottom: 20px;
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+            overflow: hidden;
+            background: inherit;
+            transition: transform 0.34s cubic-bezier(0.34, 1.2, 0.64, 1), opacity 0.28s ease;
+        }
+
+        /* 進入的那塊位於上層，滑動時不被其他面板遮住 */
+        .sidebar .sidebar-slide,
+        .finance-sidebar .sidebar-slide {
+            z-index: 3;
+        }
+
+        /* 筆記模式：筆記內容在原位，金融內容在右側待命 */
+        .finance-sidebar .sidebar-slide {
+            transform: translateX(100%);
+            opacity: 0;
+        }
+
+        /* 金融模式：筆記內容往左出去，金融內容從右進来 */
+        body.workspace-finance .sidebar .sidebar-slide {
+            transform: translateX(-100%);
+            opacity: 0;
+        }
+
+        body.workspace-finance .finance-sidebar .sidebar-slide {
+            transform: translateX(0);
+            opacity: 1;
+        }
+        .sidebar {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            transform: none;
+            opacity: 1;
+            visibility: visible;
+            z-index: 2;
+            transition: none;
+            overflow: hidden;
+        }
+
+        .finance-sidebar {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            transform: none;
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+            z-index: 2;
+            transition: none;
+        }
+
+        /* 金融模式：舊欄不移動，直接隱藏；新欄在同一位置顯示 */
+        body.workspace-finance .sidebar {
+            transform: none;
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+        }
+
+        body.workspace-finance .finance-sidebar {
+            transform: none;
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
+        }
+        .finance-sidebar {
+            width: var(--sidebar-width, 320px);
+            min-width: var(--sidebar-width, 320px);
+            max-width: 60vw;
+            display: flex;
+            flex-direction: column;
+            background: #fafcff;
+            border-right: 1px solid #edf2f7;
+            padding: 24px 16px 20px 20px;
+            overflow: hidden;
+            /* 與筆記側欄一致：預留滾動條槽 */
+            scrollbar-gutter: stable;
+            scrollbar-width: thin;
+            scrollbar-color: #d1d9e6 transparent;
+        }
+
+        /* 非當前工作區的側欄拖拽條隱藏 */
+        body:not(.workspace-finance) .finance-resizer,
+        body.workspace-finance #sidebarResizer {
+            visibility: hidden;
+            pointer-events: none;
+        }
+
+        .finance-sidebar::-webkit-scrollbar {
+            width: 4px;
+        }
+
+        .finance-sidebar::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        .finance-sidebar::-webkit-scrollbar-thumb {
+            background: #d1d9e6;
+            border-radius: 10px;
+        }
+
+        .finance-sidebar-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 18px;
+            padding-right: 4px;
+        }
+
+        .finance-sidebar-header h2 {
+            font-size: 20px;
+            font-weight: 700;
+            color: #0b1a2b;
+            letter-spacing: -0.3px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .finance-sidebar-header h2 i {
+            color: #3b82f6;
+            font-size: 20px;
+        }
+
+        .finance-sidebar-header .badge {
+            background: #eef3ff;
+            color: #2563eb;
+            font-size: 12px;
+            font-weight: 600;
+            padding: 4px 12px;
+            border-radius: 30px;
+        }
+
+        /* ─── 賬本列表 ─── */
+        .ledger-list {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            overflow-y: auto;
+            /* 與筆記列表一致，避免卡片右邊緣差幾像素 */
+            padding-right: 4px;
+        }
+
+        .ledger-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            width: 100%;
+            padding: 12px;
+            border: 1px solid transparent;
+            border-radius: 16px;
+            background: transparent;
+            color: inherit;
+            font-family: inherit;
+            text-align: left;
+            cursor: pointer;
+            transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+        }
+
+        .ledger-item:hover {
+            background: #f1f5f9;
+        }
+
+        .ledger-item.active {
+            background: #eef3ff;
+            border-color: #b9d0fd;
+            box-shadow: 0 2px 8px rgba(59, 130, 246, 0.08);
+        }
+
+        .ledger-icon {
+            width: 38px;
+            height: 38px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 12px;
+            font-size: 15px;
+        }
+
+        .ledger-info {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+
+        .ledger-name {
+            font-size: 14px;
+            font-weight: 600;
+            color: #0b1a2b;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .ledger-item.active .ledger-name {
+            color: #1d4ed8;
+        }
+
+        .ledger-meta {
+            font-size: 11px;
+            color: #94a3b8;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* ─── 側邊欄底部：快速記賬 ─── */
+        .finance-sidebar-footer {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding-top: 14px;
+            border-top: 1px solid #edf2f7;
+            margin-top: 10px;
+        }
+
+        .quick-entry {
+            display: flex;
+            gap: 6px;
+        }
+
+        /* 內容欄與金額欄：兩欄平分，金額不再固定窄寬 */
+        .quick-entry #quickEntryNote,
+        .quick-entry #quickEntryAmount {
+            flex: 1 1 0;
+            min-width: 0;
+        }
+
+        /* 第二行：綠色加錢 / 紅色扣錢 */
+        .quick-actions {
+            display: flex;
+            gap: 6px;
+        }
+
+        .quick-actions button {
+            flex: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 10px 0;
+            border: 0;
+            border-radius: 10px;
+            color: #ffffff;
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: filter 0.15s, transform 0.1s;
+        }
+
+        .quick-actions button:active {
+            transform: scale(0.98);
+        }
+
+        .quick-actions .quick-add {
+            background: #10b981;
+        }
+
+        .quick-actions .quick-add:hover {
+            filter: brightness(1.06);
+        }
+
+        .quick-actions .quick-deduct {
+            background: #ef4444;
+        }
+
+        .quick-actions .quick-deduct:hover {
+            filter: brightness(1.06);
+        }
+
+        /* 輸入框均分：與下方按鈕一致 */
+        .quick-entry input {
+            flex: 1;
+            min-width: 0;
+            padding: 10px 12px;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            background: #ffffff;
+            color: #334155;
+            font-family: inherit;
+            font-size: 12px;
+            outline: none;
+            transition: border-color 0.15s, box-shadow 0.15s;
+        }
+
+        .quick-entry input:focus {
+            border-color: #93c5fd;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
+        }
+
+        .quick-entry input.shake {
+            animation: quick-entry-shake 0.3s ease;
+        }
+
+        @keyframes quick-entry-shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-4px); }
+            75% { transform: translateX(4px); }
+        }
+
+        .quick-entry button {
+            width: 38px;
+            flex-shrink: 0;
+            border: 0;
+            border-radius: 10px;
+            background: #3b82f6;
+            color: #ffffff;
+            font-size: 13px;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+
+        .quick-entry button:hover {
+            background: #2563eb;
+        }
+
+        .btn-new-ledger {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            padding: 12px 0;
+            border: 1px dashed #cbd5e1;
+            border-radius: 16px;
+            background: transparent;
+            color: #64748b;
+            font-family: inherit;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: border-color 0.15s, color 0.15s, background 0.15s;
+        }
+
+        .btn-new-ledger:hover {
+            border-color: #93c5fd;
+            color: #2563eb;
+            background: #f8fbff;
+        }
+
+        /* ─── 金融主面板 ─── */
+        .finance-panel {
+            position: relative;
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            background: #ffffff;
+            padding: 28px 36px 30px 36px;
+            overflow: hidden;
+            container-type: inline-size;
+            container-name: financePanel;
+        }
+
+        /* 內容區：自己滾動，不影響外層布局 */
+        .finance-content {
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+            scrollbar-width: thin;
+            scrollbar-color: #d1d9e6 transparent;
+        }
+
+        .finance-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+
+        /* 金融空狀態 */
+        .finance-empty-state {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            color: #94a3b8;
+        }
+
+        .finance-empty-state i {
+            font-size: 40px;
+            opacity: 0.45;
+        }
+
+        .finance-empty-state p {
+            font-size: 16px;
+            font-weight: 600;
+            color: #64748b;
+        }
+
+        .finance-empty-state span {
+            font-size: 13px;
+        }
+
+        [data-theme="dark"] .finance-empty-state p {
+            color: #8fa3c0;
+        }
+
+        /* 新建賬本對話框 */
+        .ledger-dialog-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 26, 43, 0.45);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 140;
+        }
+
+        .ledger-dialog-backdrop.visible {
+            display: flex;
+        }
+
+        .ledger-dialog {
+            width: min(360px, 90vw);
+            background: #ffffff;
+            border-radius: 18px;
+            padding: 22px;
+            box-shadow: 0 25px 60px -15px rgba(0, 20, 30, 0.35);
+        }
+
+        .ledger-dialog h3 {
+            font-size: 16px;
+            color: #0b1a2b;
+            margin-bottom: 14px;
+        }
+
+        .ledger-field-label {
+            display: block;
+            font-size: 12px;
+            color: #94a3b8;
+            margin-bottom: 6px;
+        }
+
+        [data-theme="dark"] .ledger-field-label {
+            color: #7d8fa8;
+        }
+
+        .ledger-dialog input {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            font-family: inherit;
+            font-size: 14px;
+            color: #0b1a2b;
+            outline: none;
+        }
+
+        .ledger-dialog input:focus {
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+        }
+
+        .ledger-dialog-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+            margin-top: 18px;
+        }
+
+        .ledger-dialog-actions button {
+            padding: 8px 16px;
+            border-radius: 10px;
+            border: 1px solid #e2e8f0;
+            background: #ffffff;
+            color: #334155;
+            font-family: inherit;
+            font-size: 13px;
+            cursor: pointer;
+        }
+
+        .ledger-dialog-actions button.primary {
+            background: #3b82f6;
+            border-color: #3b82f6;
+            color: #ffffff;
+        }
+
+        /* 記一筆：收支切換 */
+        .txn-type-row {
+            display: flex;
+            gap: 6px;
+            margin-bottom: 12px;
+        }
+
+        /* AA 分摊选择 */
+        .aa-split-field {
+            margin-top: 12px;
+        }
+
+        .aa-split-field label {
+            display: block;
+            font-size: 12px;
+            color: #94a3b8;
+            margin-bottom: 6px;
+        }
+
+        .aa-members {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .aa-member-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 5px 10px;
+            border: 1px solid #e2e8f0;
+            border-radius: 30px;
+            font-size: 12px;
+            color: #64748b;
+            background: #ffffff;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .aa-member-chip.on {
+            background: #dbeafe;
+            border-color: #93c5fd;
+            color: #1d4ed8;
+        }
+
+        [data-theme="dark"] .aa-member-chip {
+            background: #1b2a45;
+            border-color: #2a3a57;
+            color: #8fa3c0;
+        }
+
+        [data-theme="dark"] .aa-member-chip.on {
+            background: rgba(59, 130, 246, 0.24);
+            border-color: #3b82f6;
+            color: #93c5fd;
+        }
+
+        /* AA 结算日期范围 */
+        .settle-range {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 10px;
+            flex-wrap: wrap;
+        }
+
+        .settle-range input[type="date"] {
+            flex: 1;
+            min-width: 0;
+            padding: 6px 8px;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 12px;
+            color: #334155;
+            background: #ffffff;
+            outline: none;
+        }
+
+        .settle-range span {
+            color: #94a3b8;
+            font-size: 12px;
+        }
+
+        .settle-range button {
+            border: 0;
+            border-radius: 8px;
+            padding: 6px 12px;
+            font-size: 12px;
+            cursor: pointer;
+            background: #3b82f6;
+            color: #ffffff;
+        }
+
+        .settle-range button#settleReset {
+            background: #f1f5f9;
+            color: #64748b;
+        }
+
+        [data-theme="dark"] .settle-range input[type="date"] {
+            background: #0c172a;
+            border-color: #2a3a57;
+            color: #e6edf6;
+        }
+
+        [data-theme="dark"] .settle-range button#settleReset {
+            background: #1b2a45;
+            color: #8fa3c0;
+        }
+
+        .txn-edit-select {
+            width: 100%;
+            margin-top: 10px;
+            padding: 10px 12px;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            font-family: inherit;
+            font-size: 14px;
+            color: #0b1a2b;
+            background: #ffffff;
+            outline: none;
+        }
+
+        [data-theme="dark"] .txn-edit-select {
+            background: #0c172a;
+            border-color: #2a3a57;
+            color: #e6edf6;
+        }
+
+        .txn-type {
+            flex: 1;
+            padding: 9px 0;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            background: #ffffff;
+            color: #64748b;
+            font-family: inherit;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .txn-type.active[data-type="expense"] {
+            background: #ef4444;
+            border-color: #ef4444;
+            color: #ffffff;
+        }
+
+        .txn-type.active[data-type="income"] {
+            background: #10b981;
+            border-color: #10b981;
+            color: #ffffff;
+        }
+
+        [data-theme="dark"] .txn-type {
+            background: #1b2a45;
+            border-color: #2a3a57;
+            color: #8fa3c0;
+        }
+
+        [data-theme="dark"] .ledger-dialog {
+            background: #141f36;
+        }
+
+        [data-theme="dark"] .ledger-dialog h3 {
+            color: #e6edf6;
+        }
+
+        [data-theme="dark"] .ledger-dialog input {
+            background: #0c172a;
+            border-color: #2a3a57;
+            color: #e6edf6;
+        }
+
+        [data-theme="dark"] .ledger-dialog-actions button {
+            background: #1b2a45;
+            border-color: #2a3a57;
+            color: #cbd5e1;
+        }
+
+        [data-theme="dark"] .ledger-dialog-actions button.primary {
+            background: #2563eb;
+            border-color: #2563eb;
+            color: #ffffff;
+        }
+
+        .finance-header-left {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            min-width: 0;
+        }
+
+        .finance-header-left h1 {
+            font-size: 24px;
+            font-weight: 700;
+            color: #0b1a2b;
+            letter-spacing: -0.3px;
+            max-width: 300px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .finance-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 12px;
+            border-radius: 30px;
+            font-size: 11px;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        .finance-chip.shared {
+            background: #eef3ff;
+            color: #2563eb;
+        }
+
+        .finance-chip.personal {
+            background: #e6f7f2;
+            color: #0f766e;
+        }
+
+        .finance-chip.preview {
+            background: #fef3c7;
+            color: #b45309;
+        }
+
+        .finance-mini-avatars {
+            display: flex;
+        }
+
+        .finance-mini-avatars span {
+            width: 26px;
+            height: 26px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+            border: 2px solid #ffffff;
+            margin-left: -6px;
+            color: #ffffff;
+            font-size: 10px;
+            font-weight: 700;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+        }
+
+        .finance-mini-avatars span:first-child {
+            margin-left: 0;
+        }
+
+        .finance-header-right {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .finance-period {
+            display: flex;
+            gap: 2px;
+            padding: 3px;
+            border-radius: 12px;
+            background: #f1f5f9;
+        }
+
+        .finance-period button {
+            border: 0;
+            border-radius: 9px;
+            background: transparent;
+            color: #64748b;
+            font-family: inherit;
+            font-size: 12px;
+            font-weight: 600;
+            padding: 6px 12px;
+            cursor: pointer;
+            transition: background 0.15s, color 0.15s;
+        }
+
+        .finance-period button:hover {
+            color: #334155;
+        }
+
+        .finance-period button.active {
+            background: #ffffff;
+            color: #2563eb;
+            box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+        }
+
+        .finance-share-btn,
+        .finance-add-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            border: 0;
+            border-radius: 30px;
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 500;
+            padding: 8px 18px;
+            cursor: pointer;
+            transition: background 0.15s, transform 0.1s;
+        }
+
+        .finance-share-btn {
+            background: #f1f5f9;
+            color: #0b1a2b;
+        }
+
+        .finance-add-btn {
+            border-radius: 30px;
+            font-weight: 600;
+        }
+
+        .finance-share-btn i {
+            color: #3b82f6;
+        }
+
+        .finance-share-btn:hover {
+            background: #e2e8f0;
+        }
+
+        .finance-add-btn {
+            background: #3b82f6;
+            color: #ffffff;
+            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+        }
+
+        .finance-add-btn:hover {
+            background: #2563eb;
+        }
+
+        .finance-add-btn:active {
+            transform: scale(0.97);
+        }
+
+        /* ─── 看板內容 ─── */
+        .finance-body {
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            overflow-y: auto;
+            padding-right: 4px;
+            scrollbar-width: thin;
+            scrollbar-color: #d1d9e6 transparent;
+        }
+
+        .finance-body::-webkit-scrollbar {
+            width: 5px;
+        }
+
+        .finance-body::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        .finance-body::-webkit-scrollbar-thumb {
+            background: #d1d9e6;
+            border-radius: 10px;
+        }
+
+        .finance-card {
+            background: #ffffff;
+            border: 1px solid #eef2f8;
+            border-radius: 18px;
+            padding: 16px 18px;
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+        }
+
+        .finance-card-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        .finance-card-head h3 {
+            font-size: 14px;
+            font-weight: 700;
+            color: #0b1a2b;
+        }
+
+        .finance-card-sub {
+            font-size: 11px;
+            color: #94a3b8;
+        }
+
+        /* ─── KPI 卡片 ─── */
+        .finance-kpi-row {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 14px;
+        }
+
+        .finance-kpi {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            background: #ffffff;
+            border: 1px solid #eef2f8;
+            border-radius: 18px;
+            padding: 16px 18px;
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+        }
+
+        .kpi-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .kpi-label {
+            font-size: 12px;
+            font-weight: 600;
+            color: #64748b;
+        }
+
+        .kpi-icon {
+            width: 30px;
+            height: 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 10px;
+            font-size: 12px;
+        }
+
+        .kpi-icon.income {
+            background: #e8faf0;
+            color: #16a34a;
+        }
+
+        .kpi-icon.expense {
+            background: #fef2f2;
+            color: #dc2626;
+        }
+
+        .kpi-icon.balance {
+            background: #eef3ff;
+            color: #2563eb;
+        }
+
+        .kpi-icon.average {
+            background: #fef8ec;
+            color: #b45309;
+        }
+
+        .kpi-value {
+            font-size: 22px;
+            font-weight: 700;
+            color: #0b1a2b;
+            letter-spacing: -0.4px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .kpi-foot {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            row-gap: 4px;
+            font-size: 11px;
+            color: #94a3b8;
+        }
+
+        .kpi-delta {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            padding: 2px 7px;
+            border-radius: 20px;
+            font-size: 10px;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .kpi-delta.pos {
+            background: #e8faf0;
+            color: #16a34a;
+        }
+
+        .kpi-delta.neg {
+            background: #fef2f2;
+            color: #dc2626;
+        }
+
+        .kpi-delta.neutral {
+            background: #f1f5f9;
+            color: #64748b;
+        }
+
+        /* ─── 圖表區 ─── */
+        .finance-charts-row,
+        .finance-bottom-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+            gap: 14px;
+            align-items: start;
+        }
+
+        .finance-side-col {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .finance-legend {
+            display: flex;
+            gap: 12px;
+            font-size: 11px;
+            color: #64748b;
+        }
+
+        .finance-legend span {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .finance-legend i {
+            width: 8px;
+            height: 8px;
+            border-radius: 3px;
+        }
+
+        .finance-legend .line i {
+            width: 14px;
+            height: 3px;
+            border-radius: 2px;
+        }
+
+        .finance-trend {
+            color: #0b1a2b;
+        }
+
+        .finance-trend svg {
+            display: block;
+            width: 100%;
+            height: auto;
+        }
+
+        /* ─── 圓環圖 ─── */
+        .finance-donut-wrap {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .finance-donut {
+            position: relative;
+            width: 132px;
+            height: 132px;
+            flex-shrink: 0;
+            color: #0b1a2b;
+        }
+
+        .finance-donut svg {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        .finance-donut-center {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+            pointer-events: none;
+        }
+
+        .finance-donut-center b {
+            font-size: 15px;
+            font-weight: 700;
+            color: #0b1a2b;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .finance-donut-center span {
+            font-size: 10px;
+            color: #94a3b8;
+        }
+
+        .finance-donut-legend {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+        }
+
+        .donut-legend-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+            color: #334155;
+        }
+
+        .donut-legend-row .dot {
+            width: 8px;
+            height: 8px;
+            flex-shrink: 0;
+            border-radius: 3px;
+        }
+
+        .donut-legend-row .name {
+            flex: 1;
+            min-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .donut-legend-row .amt {
+            flex-shrink: 0;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .donut-legend-row .pct {
+            flex-shrink: 0;
+            color: #94a3b8;
+            font-size: 11px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* ─── 交易列表 ─── */
+        .finance-txn-list {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .txn-day {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 10px 2px 6px;
+            font-size: 11px;
+            font-weight: 700;
+            color: #94a3b8;
+        }
+
+        .txn-day:first-child {
+            padding-top: 0;
+        }
+
+        .txn-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 9px 8px;
+            border-radius: 12px;
+            transition: background 0.15s;
+        }
+
+        /* 交易刪除鈕：悬浮顯示，不擠佔內容 */
+        .budget-edit-btn {
+            margin-top: 10px;
+            width: 100%;
+            padding: 7px 0;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            background: transparent;
+            color: #64748b;
+            font-family: inherit;
+            font-size: 12px;
+            cursor: pointer;
+            transition: background 0.15s, color 0.15s;
+        }
+
+        .budget-edit-btn:hover {
+            background: #f1f5f9;
+            color: #334155;
+        }
+
+        .budget-empty-btn {
+            cursor: pointer;
+            transition: color 0.15s;
+        }
+
+        .budget-empty-btn:hover {
+            color: #3b82f6;
+        }
+
+        [data-theme="dark"] .budget-edit-btn {
+            border-color: #2a3a57;
+            color: #8fa3c0;
+        }
+
+        [data-theme="dark"] .budget-edit-btn:hover {
+            background: #1b2a45;
+            color: #cbd5e1;
+        }
+
+        /* AA 标记 */
+        .txn-aa {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            margin-left: 8px;
+            padding: 1px 8px;
+            border-radius: 30px;
+            background: #eff6ff;
+            color: #2563eb;
+            font-size: 10px;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        [data-theme="dark"] .txn-aa {
+            background: rgba(59, 130, 246, 0.18);
+            color: #93c5fd;
+        }
+
+        /* 垫付人标记 */
+        .txn-payer {
+            display: inline-flex;
+            align-items: center;
+            margin-left: 8px;
+            padding: 1px 8px;
+            border-radius: 30px;
+            background: #f0fdf4;
+            color: #16a34a;
+            font-size: 10px;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        [data-theme="dark"] .txn-payer {
+            background: rgba(16, 185, 129, 0.16);
+            color: #6ee7b7;
+        }
+
+        .txn-del-btn {
+            flex-shrink: 0;
+            border: 0;
+            background: transparent;
+            color: #cbd5e1;
+            cursor: pointer;
+            padding: 4px 7px;
+            border-radius: 8px;
+            opacity: 0;
+            transition: opacity 0.15s, color 0.15s, background 0.15s;
+        }
+
+        .txn-row:hover .txn-del-btn {
+            opacity: 1;
+        }
+
+        .txn-del-btn:hover {
+            color: #dc2626;
+            background: #fef2f2;
+        }
+
+        [data-theme="dark"] .txn-del-btn {
+            color: #4b5b73;
+        }
+
+        [data-theme="dark"] .txn-del-btn:hover {
+            color: #f87171;
+            background: #3b1f22;
+        }
+
+        .txn-row:hover {
+            background: #f8fafc;
+        }
+
+        .txn-row.new {
+            animation: txn-in 0.4s ease;
+        }
+
+        @keyframes txn-in {
+            from {
+                opacity: 0;
+                transform: translateY(-6px);
+                background: #eef3ff;
+            }
+            to {
+                opacity: 1;
+                transform: none;
+            }
+        }
+
+        .txn-icon {
+            width: 34px;
+            height: 34px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 11px;
+            font-size: 13px;
+        }
+
+        .txn-main {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .txn-note {
+            font-size: 13px;
+            font-weight: 600;
+            color: #0b1a2b;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .txn-meta {
+            display: flex;
+            gap: 6px;
+            font-size: 11px;
+            color: #94a3b8;
+        }
+
+        .txn-amount {
+            font-size: 13px;
+            font-weight: 700;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .txn-amount.expense {
+            color: #dc2626;
+        }
+
+        .txn-amount.income {
+            color: #16a34a;
+        }
+
+        /* ─── 結算 ─── */
+        .settle-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 9px 4px;
+            border-bottom: 1px dashed #eef2f8;
+            font-size: 12px;
+            color: #334155;
+        }
+
+        .settle-row:last-child {
+            border-bottom: 0;
+        }
+
+        .settle-row.clearing {
+            opacity: 0;
+            transform: translateX(8px);
+            transition: opacity 0.2s ease, transform 0.2s ease;
+        }
+
+        .settle-people {
+            flex: 1;
+            min-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .settle-people b {
+            color: #0b1a2b;
+        }
+
+        .settle-amount {
+            font-weight: 700;
+            color: #0b1a2b;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .settle-clear-btn {
+            border: 0;
+            border-radius: 8px;
+            padding: 4px 9px;
+            background: #e8faf0;
+            color: #15803d;
+            font-family: inherit;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+
+        .settle-clear-btn:hover {
+            background: #d1fae5;
+        }
+
+        /* ─── 預算 ─── */
+        .budget-line {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 8px;
+            font-size: 12px;
+            color: #64748b;
+        }
+
+        .budget-line b {
+            font-size: 15px;
+            color: #0b1a2b;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .budget-pct {
+            font-weight: 700;
+            color: #16a34a;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .budget-pct.warn {
+            color: #b45309;
+        }
+
+        .budget-pct.danger {
+            color: #dc2626;
+        }
+
+        .budget-track {
+            height: 8px;
+            border-radius: 6px;
+            background: #f1f5f9;
+            overflow: hidden;
+            margin-bottom: 8px;
+        }
+
+        .budget-fill {
+            height: 100%;
+            border-radius: 6px;
+            background: #22c55e;
+            transition: width 0.4s ease, background 0.3s ease;
+        }
+
+        .budget-fill.warn {
+            background: #f59e0b;
+        }
+
+        .budget-fill.danger {
+            background: #ef4444;
+        }
+
+        .budget-hint {
+            display: flex;
+            justify-content: space-between;
+            gap: 8px;
+            font-size: 11px;
+            color: #94a3b8;
+        }
+
+        /* ─── 空狀態 / 提示 ─── */
+        .finance-empty {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            padding: 18px 8px;
+            color: #94a3b8;
+            font-size: 12px;
+            text-align: center;
+        }
+
+        .finance-empty i {
+            font-size: 18px;
+            color: #cbd5e1;
+        }
+
+        .finance-footnote {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 2px 6px 4px;
+            color: #94a3b8;
+            font-size: 11px;
+        }
+
+        .finance-footnote i {
+            color: #cbd5e1;
+        }
+
+        /* ─── 輕提示 ─── */
+        .finance-toast {
+            position: absolute;
+            left: 50%;
+            bottom: 26px;
+            z-index: 5;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 16px;
+            border-radius: 12px;
+            background: #0b1a2b;
+            color: #ffffff;
+            font-size: 12px;
+            font-weight: 500;
+            box-shadow: 0 12px 30px rgba(15, 23, 42, 0.28);
+            opacity: 0;
+            pointer-events: none;
+            transform: translateX(-50%) translateY(10px);
+            transition: opacity 0.22s ease, transform 0.22s ease;
+        }
+
+        .finance-toast.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+
+        .finance-toast i {
+            color: #4ade80;
+        }
+
+        /* ─── 金融工作區深色模式 ─── */
+        [data-theme="dark"] .workspace-switch {
+            background: #141f34;
+            border-color: #22304c;
+        }
+
+        [data-theme="dark"] .workspace-switch-btn {
+            color: #8fa3c0;
+        }
+
+        [data-theme="dark"] .workspace-switch-btn:hover {
+            color: #c9d5e6;
+        }
+
+        [data-theme="dark"] .workspace-switch-btn.active {
+            background: transparent;
+            color: #93c5fd;
+            box-shadow: none;
+        }
+
+        [data-theme="dark"] .finance-sidebar {
+            background: #101a2c;
+            border-color: #1d2940;
+        }
+
+        [data-theme="dark"] .finance-panel {
+            background: #0c1422;
+        }
+
+        [data-theme="dark"] .finance-body::-webkit-scrollbar-thumb {
+            background: #2b3b58;
+        }
+
+        [data-theme="dark"] .finance-sidebar-header h2 {
+            color: #e6edf6;
+        }
+
+        [data-theme="dark"] .finance-sidebar-header h2 i {
+            color: #60a5fa;
+        }
+
+        [data-theme="dark"] .finance-sidebar-header .badge {
+            background: #1a2b49;
+            color: #93c5fd;
+        }
+
+        [data-theme="dark"] .ledger-item:hover {
+            background: #16233c;
+        }
+
+        [data-theme="dark"] .ledger-item.active {
+            background: #1a2b49;
+            border-color: #2b4270;
+            box-shadow: none;
+        }
+
+        [data-theme="dark"] .ledger-name {
+            color: #e6edf6;
+        }
+
+        [data-theme="dark"] .ledger-item.active .ledger-name {
+            color: #93c5fd;
+        }
+
+        [data-theme="dark"] .ledger-meta {
+            color: #7d8ea8;
+        }
+
+        [data-theme="dark"] .finance-sidebar-footer {
+            border-top-color: #1d2940;
+        }
+
+        [data-theme="dark"] .quick-entry input {
+            background: #0c172a;
+            border-color: #2a3a57;
+            color: #e6edf6;
+        }
+
+        [data-theme="dark"] .quick-entry input::placeholder {
+            color: #6b7f9e;
+        }
+
+        [data-theme="dark"] .quick-entry input:focus {
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3);
+        }
+
+        [data-theme="dark"] .btn-new-ledger {
+            border-color: #2a3a57;
+            color: #8fa3c0;
+        }
+
+        [data-theme="dark"] .btn-new-ledger:hover {
+            border-color: #34517f;
+            color: #93c5fd;
+            background: #141f34;
+        }
+
+        [data-theme="dark"] .finance-header-left h1 {
+            color: #eaf1fb;
+        }
+
+        [data-theme="dark"] .finance-chip.shared {
+            background: #1a2b49;
+            color: #93c5fd;
+        }
+
+        [data-theme="dark"] .finance-chip.personal {
+            background: rgba(20, 184, 166, 0.16);
+            color: #5eead4;
+        }
+
+        [data-theme="dark"] .finance-chip.preview {
+            background: rgba(245, 158, 11, 0.16);
+            color: #fbbf24;
+        }
+
+        [data-theme="dark"] .finance-mini-avatars span {
+            border-color: #0c1422;
+        }
+
+        [data-theme="dark"] .finance-period {
+            background: #141f34;
+        }
+
+        [data-theme="dark"] .finance-period button {
+            color: #8fa3c0;
+        }
+
+        [data-theme="dark"] .finance-period button:hover {
+            color: #c9d5e6;
+        }
+
+        [data-theme="dark"] .finance-period button.active {
+            background: #1b2a45;
+            color: #93c5fd;
+            box-shadow: none;
+        }
+
+        [data-theme="dark"] .finance-share-btn {
+            background: #141f34;
+            color: #d7e0ee;
+        }
+
+        [data-theme="dark"] .finance-share-btn:hover {
+            background: #1b2a45;
+        }
+
+        [data-theme="dark"] .finance-card,
+        [data-theme="dark"] .finance-kpi {
+            background: #141f34;
+            border-color: #22304c;
+            box-shadow: none;
+        }
+
+        [data-theme="dark"] .finance-card-head h3,
+        [data-theme="dark"] .kpi-value,
+        [data-theme="dark"] .txn-note,
+        [data-theme="dark"] .donut-legend-row,
+        [data-theme="dark"] .settle-row,
+        [data-theme="dark"] .budget-line b {
+            color: #e6edf6;
+        }
+
+        [data-theme="dark"] .kpi-label,
+        [data-theme="dark"] .kpi-foot,
+        [data-theme="dark"] .finance-legend {
+            color: #93a5c0;
+        }
+
+        [data-theme="dark"] .kpi-icon.income {
+            background: rgba(34, 197, 94, 0.16);
+            color: #4ade80;
+        }
+
+        [data-theme="dark"] .kpi-icon.expense {
+            background: rgba(239, 68, 68, 0.16);
+            color: #f87171;
+        }
+
+        [data-theme="dark"] .kpi-icon.balance {
+            background: rgba(59, 130, 246, 0.2);
+            color: #93c5fd;
+        }
+
+        [data-theme="dark"] .kpi-icon.average {
+            background: rgba(245, 158, 11, 0.16);
+            color: #fbbf24;
+        }
+
+        [data-theme="dark"] .kpi-delta.pos {
+            background: rgba(34, 197, 94, 0.16);
+            color: #4ade80;
+        }
+
+        [data-theme="dark"] .kpi-delta.neg {
+            background: rgba(239, 68, 68, 0.16);
+            color: #f87171;
+        }
+
+        [data-theme="dark"] .kpi-delta.neutral {
+            background: #22304c;
+            color: #c9d5e6;
+        }
+
+        [data-theme="dark"] .finance-trend {
+            color: #e6edf6;
+        }
+
+        [data-theme="dark"] .finance-trend circle {
+            stroke: #141f34;
+        }
+
+        [data-theme="dark"] .finance-donut {
+            color: #e6edf6;
+        }
+
+        [data-theme="dark"] .finance-donut-center b {
+            color: #e6edf6;
+        }
+
+        [data-theme="dark"] .txn-row:hover {
+            background: #16233c;
+        }
+
+        [data-theme="dark"] .txn-day {
+            color: #7d8ea8;
+        }
+
+        [data-theme="dark"] .txn-amount.expense {
+            color: #f87171;
+        }
+
+        [data-theme="dark"] .txn-amount.income {
+            color: #4ade80;
+        }
+
+        [data-theme="dark"] .settle-row {
+            border-bottom-color: #22304c;
+        }
+
+        [data-theme="dark"] .settle-people b,
+        [data-theme="dark"] .settle-amount {
+            color: #eaf1fb;
+        }
+
+        [data-theme="dark"] .settle-clear-btn {
+            background: rgba(34, 197, 94, 0.16);
+            color: #4ade80;
+        }
+
+        [data-theme="dark"] .settle-clear-btn:hover {
+            background: rgba(34, 197, 94, 0.26);
+        }
+
+        [data-theme="dark"] .budget-line {
+            color: #93a5c0;
+        }
+
+        [data-theme="dark"] .budget-track {
+            background: #22304c;
+        }
+
+        [data-theme="dark"] .budget-hint {
+            color: #7d8ea8;
+        }
+
+        [data-theme="dark"] .finance-empty {
+            color: #7d8ea8;
+        }
+
+        [data-theme="dark"] .finance-empty i {
+            color: #3b4a66;
+        }
+
+        [data-theme="dark"] .finance-footnote {
+            color: #7d8ea8;
+        }
+
+        [data-theme="dark"] .finance-footnote i {
+            color: #3b4a66;
+        }
+
+        [data-theme="dark"] .finance-toast {
+            background: #1b2a45;
+            border: 1px solid #2b4270;
+            color: #e6edf6;
+        }
+
+        /* ─── 金融工作區響應式 ─── */
+        @media (max-width: 900px) {
+            .finance-sidebar {
+                width: 100%;
+                min-width: unset;
+                max-width: none;
+                flex: 0 0 auto;
+                border-right: none;
+                border-bottom: 1px solid #edf2f7;
+                max-height: none;
+                padding: 18px 16px 16px 16px;
+            }
+
+            .finance-resizer {
+                display: none;
+            }
+
+            /* 窄屏：賬本改為橫向卡片列表，避免縱向被壓縮 */
+            .ledger-list {
+                flex: 0 0 auto;
+                flex-direction: row;
+                overflow-x: auto;
+                overflow-y: hidden;
+                padding-bottom: 4px;
+            }
+
+            .ledger-item {
+                width: auto;
+                flex: 0 0 auto;
+                min-width: 176px;
+            }
+
+            .finance-sidebar-footer {
+                flex-direction: row;
+                align-items: center;
+            }
+
+            .quick-entry {
+                flex: 1;
+                min-width: 0;
+            }
+
+            .btn-new-ledger {
+                width: auto;
+                padding: 10px 14px;
+                white-space: nowrap;
+            }
+
+            .finance-panel {
+                padding: 22px 20px 24px 20px;
+                overflow-y: auto;
+            }
+
+            .finance-body {
+                overflow: visible;
+            }
+
+            .finance-kpi-row {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+
+            .finance-charts-row,
+            .finance-bottom-row {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .finance-header-left h1 {
+                font-size: 20px;
+                max-width: 200px;
+            }
+        }
+
+        /* ─── 金融面板：容器查詢（好友欄展開 / 面板變窄時自動重排小模組）─── */
+        @container financePanel (max-width: 860px) {
+            .finance-donut-wrap {
+                flex-direction: column;
+                align-items: center;
+            }
+
+            .finance-donut-legend {
+                width: 100%;
+            }
+        }
+
+        @container financePanel (max-width: 720px) {
+            .finance-kpi-row {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+
+            .finance-charts-row,
+            .finance-bottom-row {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .finance-header-left h1 {
+                font-size: 20px;
+                max-width: 200px;
+            }
+        }
