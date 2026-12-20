@@ -16,6 +16,10 @@
     <link rel="stylesheet" href="frontend/css/main.css" />
 
     <script src="demo-mode.js"></script>
+    <!-- P3-11：前端請求、即時事件與筆記儲存模組（依序註冊 window.CollabNote.*） -->
+    <script src="frontend/js/api.js"></script>
+    <script src="frontend/js/events.js"></script>
+    <script src="frontend/js/notes.js"></script>
     <script>
         // 在頁面渲染前套用已儲存的主題，避免閃爍
         (function() {
@@ -709,6 +713,9 @@
         (function() {
             'use strict';
 
+            // P3-11：請求層（伺服器地址正規化、apiRequest）已移至 frontend/js/api.js。
+            const { normalizeServerUrl, createApiClient, isNetworkError } = window.CollabNote.api;
+
             // ─── DOM 參考 ───
             const noteTitleInput = document.getElementById('noteTitleInput');
             const noteContent = document.getElementById('noteContent');
@@ -773,22 +780,6 @@
             const PROFILE_NAME = window.collabNoteApi?.profileName || '';
             const SERVER_URL_STORAGE_KEY = 'collabNoteServerUrl';
 
-            // 解析使用者輸入的伺服器地址，允許省略 http:// 與結尾斜線
-            function normalizeServerUrl(raw) {
-                const value = String(raw ?? '').trim();
-                if (!value) return '';
-                const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `http://${value}`;
-                try {
-                    const parsed = new URL(withScheme);
-                    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
-                    if (!parsed.hostname) return '';
-                    const path = parsed.pathname.replace(/\/+$/, '');
-                    return `${parsed.origin}${path}`;
-                } catch (error) {
-                    return '';
-                }
-            }
-
             // 環境變數指定 > 上次使用的地址 > 本機預設值
             let apiBaseUrl = ENV_SERVER_URL
                 || normalizeServerUrl(localStorage.getItem(SERVER_URL_STORAGE_KEY))
@@ -818,18 +809,18 @@
                 return true;
             }
 
-            let saveTimer;
             const syncStatusBadge = document.querySelector('.editor-header .left .status');
             const syncStatusText = document.getElementById('syncStatusText');
             const syncStatusIcon = document.getElementById('syncStatusIcon');
             const remoteUpdateBadge = document.getElementById('remoteUpdateBadge');
             let serverConnected = true;
-            let savePending = false;
             // 已同步状態的最短停留時間（毫秒）：避免連續編輯時在保存中／已同步之間閃爍
             const SYNCED_MIN_HOLD = 1200;
             let lastSyncedAt = 0;
             let syncHoldTimer = null;
             let connectionMonitorTimer = null;
+            // 每次統一退出（登出／切換伺服器／離開頁面）遞增；在途的 loadNotes 回應據此丟棄
+            let sessionEpoch = 0;
             let pendingDeleteId;
             let dialogCloseTimer;
             let connectionDialogVisible = false;
@@ -960,9 +951,8 @@
             }
 
             function showAuthScreen(autoFocusUsername = false) {
-                stopConnectionMonitor();
-                stopPresenceMonitor();
-                stopEventStream();
+                // 統一退出清理：健康檢查、在線心跳、事件流、好友輪詢與待儲存計時器
+                stopSessionSubscriptions();
                 renderPresenceRoster([]);
                 appContainer.classList.remove('authenticated');
                 if (appShell) appShell.classList.remove('authenticated');
@@ -988,6 +978,7 @@
                     startConnectionMonitor();
                     startEventStream();
                 }
+                startFriendsPoll();
                 // 工作區剛顯示，版面量得到寬度了：無過渡地重新定位切換滑塊
                 // 注意：positionWorkspaceSwitch 定義在另一個 script 塊，可能還未就緒，
                 // 這裡做安全調用，避免初始化中斷。
@@ -1160,18 +1151,26 @@
                 if (document.hidden) return;
                 // 演示模式没有后端可查，跳过
                 if (window.DemoMode && window.DemoMode.enabled) return;
+                const epoch = sessionEpoch;
                 try {
                     const response = await fetch(`${apiBaseUrl}/api/health`, { cache: 'no-store' });
+                    // 已經登出／切換伺服器：這次健康檢查的回應與狀態更新一律作廢
+                    if (epoch !== sessionEpoch) return;
                     if (!response.ok) throw new Error(`health ${response.status}`);
                     if (!serverConnected || connectionDialogVisible) {
                         serverConnected = true;
                         hideConnectionError();
                         settleEditorSynced();
-                        if (authToken) loadNotes();
-                    } else if (!savePending && syncStatusText && syncStatusText.textContent === '已同步' && !isNoteDirty(activeId)) {
+                        if (authToken) {
+                            // 重連後補回斷線期間漏掉的變更；合併時保留正在編輯的本地內容
+                            syncNotesFromServer();
+                            loadFriends();
+                        }
+                    } else if (!notesSync.isSavePending() && syncStatusText && syncStatusText.textContent === '已同步' && !isNoteDirty(activeId)) {
                         settleEditorSynced();
                     }
                 } catch (error) {
+                    if (epoch !== sessionEpoch) return;
                     if (serverConnected) serverConnected = false;
                     setEditorStatus('offline');
                 }
@@ -1190,176 +1189,98 @@
                 }
             }
 
-            async function apiRequest(path, options = {}, attempts = 8) {
-                if (window.DemoMode && window.DemoMode.enabled) {
-                    return window.DemoMode.request(path, options);
-                }
-                try {
-                    const requestHeaders = {
-                        'Content-Type': 'application/json',
-                        ...(options.headers || {})
-                    };
-                    if (authToken) requestHeaders.Authorization = `Bearer ${authToken}`;
-                    const response = await fetch(`${apiBaseUrl}${path}`, {
-                        ...options,
-                        headers: requestHeaders
-                    });
-                    if (!response.ok) {
-                        const error = new Error(`API ${response.status}`);
-                        error.status = response.status;
-                        throw error;
-                    }
-                    return response.json();
-                } catch (error) {
-                    const networkError = error.name === 'TypeError' || error.message === 'fetch failed';
-                    if (networkError) {
-                        serverConnected = false;
-                        setEditorStatus('offline');
-                    }
-                    if (attempts <= 1 || !networkError) {
-                        if (networkError) showConnectionError();
-                        throw error;
-                    }
-                    await new Promise(resolve => setTimeout(resolve, 100));
-                    return apiRequest(path, options, attempts - 1);
-                }
-            }
+            // 請求層已移至 frontend/js/api.js；這裡只注入頁面狀態與通知回調。
+            // 舊的外部呼叫（window.__apiRequest / window.__financeBridge）仍指向同一個函式。
+            const apiClient = createApiClient({
+                getBaseUrl: () => apiBaseUrl,
+                getToken: () => authToken,
+                isDemoEnabled: () => !!(window.DemoMode && window.DemoMode.enabled),
+                demoRequest: (path, options) => window.DemoMode.request(path, options),
+                onNetworkError: () => {
+                    serverConnected = false;
+                    setEditorStatus('offline');
+                },
+                onConnectionError: showConnectionError,
+            });
+            const apiRequest = apiClient.request;
 
-            // 供其他 script 塊（如金融模組）使用的共享介面
+            // 旧接口过渡：供其他 script 塊（如金融模組，P3-12 前）使用的共享介面
             window.__apiRequest = apiRequest;
             window.__getAuthToken = () => authToken;
             window.__getApiBaseUrl = () => apiBaseUrl;
             window.__financeBridge = { apiRequest, getToken: () => authToken, getBaseUrl: () => apiBaseUrl };
 
-            function saveActiveNote() {
-                const data = notesData.find(d => d.id === activeId);
-                if (!data || data.canEdit === false) return;
-                markEditorDirty();
-                clearTimeout(saveTimer);
-                saveTimer = setTimeout(async () => {
-                    savePending = true;
-                    setEditorStatus('saving');
-                    const payload = { title: data.title, content: data.content };
-                    try {
-                        await apiRequest(`/api/notes/${data.id}`, {
-                            method: 'PUT',
-                            body: JSON.stringify(payload)
-                        });
-                        lastSyncedContent.set(data.id, payload.content);
-                        serverConnected = true;
-                        settleEditorSynced();
-                    } catch (error) {
-                        const networkError = error.name === 'TypeError' || error.message === 'fetch failed';
-                        if (networkError) {
-                            serverConnected = false;
-                            setEditorStatus('offline');
-                        } else {
-                            settleEditorSynced();
-                        }
-                        // 權限被移除時，這篇筆記已經不該留在清單裡
-                        if (error.status === 403) syncNotesFromServer();
-                        console.error('筆記儲存失敗', error);
-                    } finally {
-                        savePending = false;
-                    }
-                }, 350);
-            }
+            // 以下函式保留原名稱，供既有事件處理與計時器呼叫；實作在 frontend/js/notes.js。
+            function saveActiveNote() { notesSync.saveActive(); }
+            function saveActiveNoteImmediately() { notesSync.saveActiveImmediately(); }
 
-            function saveActiveNoteImmediately() {
-                const data = notesData.find(d => d.id === activeId);
-                if (!data || data.canEdit === false) return;
-                if (window.DemoMode && window.DemoMode.enabled) {
-                    // 演示模式：写回内存库，不要拿 demo 的 id 去碰真后端
-                    window.DemoMode.request(`/api/notes/${data.id}`, {
-                        method: 'PUT',
-                        body: JSON.stringify({ title: data.title, content: data.content })
-                    });
-                    return;
-                }
-                fetch(`${apiBaseUrl}/api/notes/${data.id}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ title: data.title, content: data.content }),
-                    keepalive: true
-                }).catch(error => console.error('關閉前儲存失敗', error));
-            }
+            // ─── 筆記狀態、模組實例與舊函式轉接（P3-11）───
+            const notesData = [];
+            let activeId = 1;
+            let currentSid = '';
+
+            // 筆記儲存／同步 → frontend/js/notes.js；頁面狀態與 DOM 以 getter 與 hooks 注入。
+            const notesSync = window.CollabNote.notes.createNotesSync({
+                apiRequest,
+                isNetworkError,
+                getNotes: () => notesData,
+                getActiveId: () => activeId,
+                setActiveId: id => { activeId = id; },
+                getToken: () => authToken,
+                getBaseUrl: () => apiBaseUrl,
+                isDemoEnabled: () => !!(window.DemoMode && window.DemoMode.enabled),
+                demoRequest: (path, options) => window.DemoMode.request(path, options),
+                fetchImpl: (...args) => fetch(...args),
+                hooks: {
+                    onDirty: markEditorDirty,
+                    onSaving: () => setEditorStatus('saving'),
+                    onServerConnected: () => { serverConnected = true; },
+                    onServerDisconnected: () => { serverConnected = false; setEditorStatus('offline'); },
+                    onSaveSettled: settleEditorSynced,
+                    onForbidden: () => { syncNotesFromServer(); },
+                    onRemoteAppliedToEditor: remote => {
+                        noteTitleInput.value = remote.title;
+                        setEditorContent(remote.content);
+                    },
+                    onNoteRowUpdated: note => updateNoteRow(note),
+                    onNoteRowRemoved: noteId => { noteList.querySelector(`[data-id="${noteId}"]`)?.remove(); },
+                    onRemoteBadge: () => updateRemoteUpdateBadge(),
+                    onRenderNoteList: () => renderNoteList(),
+                    onSwitchNote: id => switchNote(id),
+                    onShowEmptyEditor: () => showEmptyEditor(),
+                },
+            });
+
+            // 即時事件流 → frontend/js/events.js：單一 EventSource、重連補償與舊回呼隔離。
+            const realtime = window.CollabNote.events.createRealtimeStream({
+                getUrl: () => `${apiBaseUrl}/api/events?token=${encodeURIComponent(authToken)}`,
+                EventSourceImpl: window.EventSource,
+                onEvent: handleRealtimeEvent,
+                onReconnect: () => {
+                    // 重連成功後補回斷線期間漏掉的變更（筆記與賬本）
+                    syncNotesFromServer();
+                    if (typeof window.__financeRefresh === 'function') window.__financeRefresh();
+                },
+                onError: () => {
+                    // EventSource 會自動重連，連線狀態交由 checkServerHealth 顯示
+                },
+            });
 
             // ─── 即時同步：接收伺服器推送的變更 ───
             function updateRemoteUpdateBadge() {
                 if (!remoteUpdateBadge) return;
-                remoteUpdateBadge.hidden = !pendingRemoteNotes.has(activeId);
+                remoteUpdateBadge.hidden = !notesSync.hasPending(activeId);
             }
 
-            function applyRemoteNote(remote) {
-                const local = notesData.find(item => item.id === remote.id);
-                if (!local) return;
-                local.title = remote.title;
-                local.content = remote.content;
-                local.time = remote.time ?? local.time;
-                local.tag = remote.tag ?? local.tag;
-                local.tagStyle = remote.tagStyle ?? local.tagStyle;
-                lastSyncedContent.set(remote.id, remote.content);
-                pendingRemoteNotes.delete(remote.id);
-                if (remote.id === activeId) {
-                    noteTitleInput.value = remote.title;
-                    setEditorContent(remote.content);
-                }
-                updateNoteRow(local);
-                updateRemoteUpdateBadge();
-            }
-
-            function onRemoteNoteCreated() {
-                // 直接向伺服器重抓清單，避免本地推測順序
-                syncNotesFromServer();
-            }
-
-            function onRemoteNoteUpdated(remote) {
-                if (!remote || !notesData.some(item => item.id === remote.id)) {
-                    syncNotesFromServer();
-                    return;
-                }
-                if (remote.id !== activeId) {
-                    applyRemoteNote(remote);
-                    return;
-                }
-                if (isNoteDirty(remote.id)) {
-                    // 使用者正在編輯：先不覆蓋，改用提示讓他自己決定
-                    pendingRemoteNotes.set(remote.id, remote);
-                    updateRemoteUpdateBadge();
-                    return;
-                }
-                applyRemoteNote(remote);
-            }
-
-            function onRemoteNoteDeleted(noteId) {
-                const index = notesData.findIndex(item => item.id === noteId);
-                if (index >= 0) notesData.splice(index, 1);
-                noteList.querySelector(`[data-id="${noteId}"]`)?.remove();
-                lastSyncedContent.delete(noteId);
-                pendingRemoteNotes.delete(noteId);
-                if (activeId === noteId) {
-                    activeId = notesData[0]?.id;
-                    if (activeId !== undefined) switchNote(activeId);
-                    else {
-                        showEmptyEditor();
-                    }
-                }
-                updateRemoteUpdateBadge();
-            }
-
-            function handleRealtimeEvent(message) {
-                let event;
-                try {
-                    event = JSON.parse(message.data);
-                } catch (error) {
-                    return;
-                }
+            function handleRealtimeEvent(event) {
                 if (!event || typeof event.type !== 'string') return;
+                // 退出後即使有排隊中的舊事件，也不再套用
+                if (!authToken) return;
                 // 忽略自己造成的變更（同一個登入 session）
                 if (event.sid && currentSid && event.sid === currentSid) return;
-                if (event.type === 'note-created') onRemoteNoteCreated(event.note);
-                else if (event.type === 'note-updated') onRemoteNoteUpdated(event.note);
-                else if (event.type === 'note-deleted' || event.type === 'note-unshared') onRemoteNoteDeleted(event.noteId);
+                if (event.type === 'note-created') notesSync.handleRemoteCreated();
+                else if (event.type === 'note-updated') notesSync.handleRemoteUpdate(event.note);
+                else if (event.type === 'note-deleted' || event.type === 'note-unshared') notesSync.handleRemoteDeleted(event.noteId);
                 else if (event.type === 'note-members') syncNotesFromServer();
                 else if (event.type === 'presence' && event.noteId === activeId) {
                     renderPresenceRoster(event.people || []);
@@ -1370,67 +1291,42 @@
                 }
             }
 
-            async function syncNotesFromServer() {
-                if (!authToken) return;
-                try {
-                    mergeServerNotes(await apiRequest('/api/notes'));
-                } catch (error) {
-                    console.error('即時同步失敗', error);
-                }
-            }
+            function isNoteDirty(id) { return notesSync.isDirty(id); }
+            function syncNotesFromServer() { return notesSync.syncFromServer(); }
 
             function startEventStream() {
-                stopEventStream();
                 if (!authToken) return;
-                try {
-                    eventSource = new EventSource(`${apiBaseUrl}/api/events?token=${encodeURIComponent(authToken)}`);
-                } catch (error) {
-                    console.error('無法建立即時連線', error);
-                    eventSource = null;
-                    return;
-                }
-                eventSource.addEventListener('open', function() {
-                    // 重連成功後補回斷線期間漏掉的變更
-                    if (eventStreamOpenedBefore) syncNotesFromServer();
-                    eventStreamOpenedBefore = true;
-                });
-                eventSource.addEventListener('message', handleRealtimeEvent);
-                eventSource.addEventListener('error', function() {
-                    // EventSource 會自動重連，連線狀態交由 checkServerHealth 顯示
-                });
+                realtime.start();
             }
 
             function stopEventStream() {
-                if (eventSource) {
-                    eventSource.close();
-                    eventSource = null;
-                }
-                eventStreamOpenedBefore = false;
-                pendingRemoteNotes.clear();
+                realtime.stop();
+                notesSync.clearPending();
                 updateRemoteUpdateBadge();
+            }
+
+            // 統一退出清理：登出、切換伺服器、401 或真正關閉頁面前都走這裡。
+            // 先切斷事件來源與計時器，再清空筆記同步狀態（含待儲存的防抖計時器）。
+            function stopSessionSubscriptions() {
+                sessionEpoch += 1;
+                stopConnectionMonitor();
+                stopPresenceMonitor();
+                stopEventStream();
+                stopFriendsPoll();
+                if (syncHoldTimer !== null) {
+                    clearTimeout(syncHoldTimer);
+                    syncHoldTimer = null;
+                }
+                notesSync.reset();
             }
 
             if (remoteUpdateBadge) {
                 remoteUpdateBadge.addEventListener('click', function() {
-                    const remote = pendingRemoteNotes.get(activeId);
-                    if (remote) applyRemoteNote(remote);
+                    const remote = notesSync.getPending(activeId);
+                    if (remote) notesSync.applyRemoteNote(remote);
                     updateRemoteUpdateBadge();
                 });
             }
-
-            const notesData = [];
-
-            // ─── 狀態 ───
-            let activeId = 1;
-
-            // ─── 即時同步（Server-Sent Events）───
-            let eventSource = null;
-            let eventStreamOpenedBefore = false;
-            let currentSid = '';
-            // 伺服器已確認的內容，用來判斷編輯區是否有尚未同步的本地修改
-            const lastSyncedContent = new Map();
-            // 別人更新了、但本地正在編輯而暫不覆蓋的版本
-            const pendingRemoteNotes = new Map();
 
             // ─── 編輯內容：HTML ⇄ 純文字 ───
             function escapeHtmlText(text) {
@@ -1513,12 +1409,10 @@
 
                 activeId = id;
                 updateNoteSharingUi(data);
-                const pending = pendingRemoteNotes.get(id);
-                if (pending && !isNoteDirty(id)) {
+                const pending = notesSync.takePending(id);
+                if (pending) {
                     data.title = pending.title;
                     data.content = pending.content;
-                    lastSyncedContent.set(id, pending.content);
-                    pendingRemoteNotes.delete(id);
                     updateNoteRow(data);
                 }
                 noteTitleInput.value = data.title;
@@ -1561,9 +1455,7 @@
                     const deletedIndex = notesData.findIndex(note => note.id === noteId);
                     notesData.splice(deletedIndex, 1);
                     noteItem?.remove();
-                    lastSyncedContent.delete(noteId);
-                    pendingRemoteNotes.delete(noteId);
-                    updateRemoteUpdateBadge();
+                    notesSync.forget(noteId);
                     closeDeleteDialog();
 
                     if (activeId === noteId) {
@@ -1684,6 +1576,8 @@
                     item.dataset.id = savedNote.id;
                     activeId = savedNote.id;
                     updateNoteSharingUi(newNote);
+                    // 伺服器已確認新建內容：記下基線，未再修改的頁面退出時不會重送 PUT
+                    notesSync.markSynced(savedNote);
                 }).catch(error => console.error('新增筆記失敗', error));
 
                 // 建立 DOM 元素
@@ -2324,7 +2218,11 @@
             noteContent.addEventListener('keyup', syncFontSizeDisplay);
             noteContent.addEventListener('mouseup', syncFontSizeDisplay);
             noteContent.addEventListener('focus', syncFontSizeDisplay);
-            window.addEventListener('pagehide', saveActiveNoteImmediately);
+            window.addEventListener('pagehide', function(event) {
+                saveActiveNoteImmediately();
+                // 真正離開頁面才清理；bfcache 保留頁面時維持訂閱
+                if (!event.persisted) stopSessionSubscriptions();
+            });
 
             function renderNoteList() {
                 noteList.replaceChildren();
@@ -2581,53 +2479,19 @@
                 }
             }
 
-            function isNoteDirty(id) {
-                const local = notesData.find(item => item.id === id);
-                if (!local) return false;
-                return local.content !== lastSyncedContent.get(id);
-            }
-
-            // 重連後補上漏掉的事件：重新載入清單，但不覆蓋正在編輯的內容
-            function mergeServerNotes(serverNotes) {
-                const localActive = notesData.find(item => item.id === activeId);
-                const keepLocal = localActive ? isNoteDirty(localActive.id) : false;
-                const localContent = localActive?.content;
-                const localTitle = localActive?.title;
-
-                notesData.splice(0, notesData.length, ...serverNotes);
-                serverNotes.forEach(item => lastSyncedContent.set(item.id, item.content));
-
-                const activeRemote = serverNotes.find(item => item.id === activeId);
-                if (activeRemote && keepLocal) {
-                    activeRemote.content = localContent;
-                    activeRemote.title = localTitle;
-                }
-                renderNoteList();
-                if (activeRemote) {
-                    switchNote(activeId);
-                } else {
-                    activeId = serverNotes[0]?.id;
-                    if (activeId !== undefined) switchNote(activeId);
-                    else {
-                        showEmptyEditor();
-                    }
-                }
-                updateRemoteUpdateBadge();
-            }
-
+            // isNoteDirty / mergeServerNotes 已移至 frontend/js/notes.js；
+            // 重連補拉由 syncNotesFromServer() 單飛合併，並保留正在編輯的本地內容。
             async function loadNotes() {
+                const token = authToken;
+                const epoch = sessionEpoch;
                 try {
                     const serverNotes = await apiRequest('/api/notes');
-                    notesData.splice(0, notesData.length, ...serverNotes);
-                    serverNotes.forEach(note => lastSyncedContent.set(note.id, note.content));
-                    renderNoteList();
-                    activeId = serverNotes[0]?.id;
-                    if (activeId !== undefined) switchNote(activeId);
-                    else {
-                        showEmptyEditor();
-                    }
+                    // 登出／切換帳號後才回來的舊回應，不可再寫入畫面或同步狀態
+                    if (!token || token !== authToken || epoch !== sessionEpoch) return;
+                    notesSync.replaceFromServer(serverNotes);
                     hideConnectionError();
                     await loadFriends();
+                    if (token !== authToken || epoch !== sessionEpoch) return;
                     startPresenceMonitor();
                 } catch (error) {
                     console.error('無法連接 Python 後端', error);
@@ -2731,10 +2595,14 @@
             }
 
             async function loadFriends() {
+                const epoch = sessionEpoch;
                 try {
                     const friendData = await apiRequest('/api/friends');
+                    // 退出／切換伺服器後回來的舊回應不再寫入畫面
+                    if (epoch !== sessionEpoch) return;
                     renderFriends(friendData);
                 } catch (error) {
+                    if (epoch !== sessionEpoch) return;
                     if (error.status === 401) return;
                     friendsList.replaceChildren();
                     const message = document.createElement('div');
@@ -2843,6 +2711,7 @@
                 if (!authToken) return;
                 if (document.hidden) return;
                 if (activeId === undefined || activeId === null) return;
+                const epoch = sessionEpoch;
                 const activeElement = document.activeElement;
                 const editing = activeElement === noteTitleInput || activeElement === noteContent ||
                     (activeElement && activeElement.nodeType === 1 && noteContent.contains(activeElement));
@@ -2864,9 +2733,11 @@
                         },
                         body: JSON.stringify({ noteId: activeId, mode: editing ? 'editing' : 'viewing' })
                     });
+                    if (epoch !== sessionEpoch) return;
                     if (!response.ok) return;
                     if (!authToken) return;
                     const data = await response.json();
+                    if (epoch !== sessionEpoch) return;
                     renderPresenceRoster(data.people || []);
                 } catch (error) {
                     // 心跳為 best-effort，連線狀態由 checkServerHealth 統一處理
@@ -2943,15 +2814,28 @@
                 }
             });
 
-            window.setInterval(() => {
-                if (authToken) loadFriends();
-            }, 15000);
+            // 好友狀態輪詢：由工作區生命週期管理（showWorkspace 啟動、stopSessionSubscriptions 停止）。
+            let friendsPollTimer = null;
+            function startFriendsPoll() {
+                if (friendsPollTimer !== null) return;
+                friendsPollTimer = window.setInterval(() => {
+                    if (authToken) loadFriends();
+                }, 15000);
+            }
+            function stopFriendsPoll() {
+                if (friendsPollTimer !== null) {
+                    clearInterval(friendsPollTimer);
+                    friendsPollTimer = null;
+                }
+            }
 
             async function retryConnection() {
+                const epoch = sessionEpoch;
                 connectionRetryBtn.disabled = true;
                 connectionRetryBtn.textContent = '连接中...';
                 try {
                     await apiRequest('/api/health');
+                    if (epoch !== sessionEpoch) return;
                     hideConnectionError();
                     serverConnected = true;
                     setEditorStatus('synced');
@@ -3056,6 +2940,9 @@
             });
 
             logoutBtn.addEventListener('click', async function() {
+                // 先停掉所有訂閱與計時器：登出請求進行期間不再接收遠端事件，
+                // 也作廢在途的筆記保存／補拉回應。
+                stopSessionSubscriptions();
                 try {
                     await apiRequest('/api/auth/logout', { method: 'POST' });
                 } catch (error) {

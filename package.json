@@ -40,6 +40,9 @@
       "demo-mode.js",
       "package.json",
       "frontend/css/**",
+      "frontend/js/api.js",
+      "frontend/js/events.js",
+      "frontend/js/notes.js",
       "frontend/vendor/**"
     ],
     "asar": true,
