@@ -7,6 +7,7 @@
     "start": "node start-frontend.js",
     "test": "echo \"Error: no test specified\" && exit 1",
     "test:p1-01": "python3 tests/p1-01-isolation-selftest.py",
+    "test:p1-05": "node tests/p1-05-sandbox-selftest.js",
     "frontend": "node start-frontend.js",
     "backend": "python3 server.py",
     "api": "npm run backend",

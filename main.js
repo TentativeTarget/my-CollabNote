@@ -64,6 +64,10 @@ const createWindow = () => {
     backgroundColor: darkMode ? '#0a101d' : '#f5f7fb',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      // 開發啟動與打包後共用同一組安全設定：渲染程序隔離、停用 Node，只經 preload 橋接
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
       // 讓 preload 取得設定檔名稱（即使只用 --profile= 參數啟動）
       additionalArguments: profileName ? [`--collabnote-profile=${profileName}`] : []
     }
