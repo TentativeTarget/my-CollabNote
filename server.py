@@ -24,7 +24,8 @@ from threading import Lock
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from PIL import Image, UnidentifiedImageError
-from database import StorageConfigError, create_storage, LedgerStore, JsonStorage, JsonLedgerStore
+from database import StorageConfigError, create_ledger_store, create_storage, JsonStorage
+from ledger_service import LEDGER_ROLE_RANK, LedgerOutcome, LedgerService, ledger_can
 
 try:
     import bleach
@@ -119,30 +120,13 @@ LEDGER_STORE = None
 def ledger_store():
     global LEDGER_STORE
     if LEDGER_STORE is None:
-        store = storage()
-        # JSON 模式用 JsonLedgerStore，MySQL 用 LedgerStore；两者接口一致
-        LEDGER_STORE = JsonLedgerStore(store.base_dir) if isinstance(store, JsonStorage) else LedgerStore(store)
+        LEDGER_STORE = create_ledger_store(storage())
     return LEDGER_STORE
 
 
-# ─── 账本四档权限：owner / admin / editor / viewer ───
-LEDGER_ROLE_RANK = {"owner": 3, "admin": 2, "editor": 1, "viewer": 0}
-
-
-def ledger_can(role, action):
-    """判断某角色能否做某操作。action: view / write / edit / invite / delete / manage"""
-    if role not in LEDGER_ROLE_RANK:
-        return False
-    rank = LEDGER_ROLE_RANK[role]
-    if action == "view":
-        return True
-    if action in ("write", "edit"):
-        return rank >= 1        # editor 以上
-    if action == "invite":
-        return rank >= 2        # admin 以上
-    if action in ("delete", "manage"):
-        return rank >= 2        # admin 以上
-    return False
+def ledger_service():
+    """每個請求使用目前儲存層建立輕量账本服務，使用者查詢仍走原帳號來源。"""
+    return LedgerService(ledger_store(), find_user)
 
 
 def load_notes():
@@ -923,110 +907,54 @@ class NotesHandler(BaseHTTPRequestHandler):
         log_event(f"{session['username']} 新增筆記 #{note['id']}「{note['title']}」")
         self.send_json(201, result)
 
-    # ═══════════ 金融账本 API ═══════════
-    def ledger_guard(self, ledger_id, action):
-        """校验当前用户对账本的权限，返回 (session, role)；不通过时已响应。"""
-        session = self.current_user()
-        if not session:
-            self.send_json(401, {"error": "Authentication required"})
-            return None, None
-        role = ledger_store().role_of(ledger_id, session["username"])
-        if not ledger_can(role, action):
-            self.send_json(403, {"error": "沒有這項權限"})
-            return None, None
-        return session, role
+    # ═══════════ 金融账本 API：路由交給 LedgerService ═══════════
+    def _send_ledger_outcome(self, outcome):
+        if outcome.log is not None:
+            log_event(outcome.log, outcome.level)
+        if outcome.notify:
+            publish_ledger_event(
+                outcome.ledger_id, self.current_session_sid(),
+                member_usernames=outcome.member_usernames,
+            )
+        self.send_json(outcome.status, outcome.payload)
 
     def list_ledgers(self):
-        session = self.current_user()
-        if not session:
-            self.send_json(401, {"error": "Authentication required"})
-            return
-        self.send_json(200, ledger_store().list_ledgers(session["username"]))
+        self._send_ledger_outcome(
+            ledger_service().list_ledgers(self.current_user()))
 
     def create_ledger(self):
-        session = self.current_user()
-        if not session:
-            self.send_json(401, {"error": "Authentication required"})
-            return
-        payload = self.read_payload()
-        name = str(payload.get("name", "")).strip() or "未命名账本"
-        icon = str(payload.get("icon", "fa-book")).strip() or "fa-book"
-        # 只允许类名安全字符，避免写入 HTML 时 XSS
-        icon = re.sub(r"[^A-Za-z0-9_-]", "", icon)[:64] or "fa-book"
-        try:
-            budget = float(payload.get("budget", 0) or 0)
-        except (TypeError, ValueError):
-            budget = 0
-        ledger_id = ledger_store().create_ledger(session["username"], name[:128], icon[:64], max(0, budget))
-        log_event(f"{session['username']} 建立賬本 #{ledger_id}「{name}」")
-        self.send_json(201, {"id": ledger_id, "name": name})
+        self._send_ledger_outcome(
+            ledger_service().create_ledger(self.current_user(), self.read_payload))
 
     def list_ledger_transactions(self):
         ledger_id = self._ledger_id_from_path("/transactions")
         if ledger_id is None:
             return
-        session, role = self.ledger_guard(ledger_id, "view")
-        if session is None:
-            return
-        include_deleted = role == "owner" and (parse_qs(urlsplit(self.path).query).get("deleted") or [""])[0] == "1"
-        self.send_json(200, ledger_store().list_transactions(ledger_id, include_deleted=include_deleted))
+        deleted_requested = (
+            (parse_qs(urlsplit(self.path).query).get("deleted") or [""])[0] == "1")
+        self._send_ledger_outcome(ledger_service().list_ledger_transactions(
+            self.current_user(), ledger_id, deleted_requested))
 
     def list_ledger_members(self):
         ledger_id = self._ledger_id_from_path("/members")
         if ledger_id is None:
             return
-        session, role = self.ledger_guard(ledger_id, "view")
-        if session is None:
-            return
-        self.send_json(200, {
-            "members": ledger_store().list_members(ledger_id),
-            "myRole": role,
-        })
+        self._send_ledger_outcome(ledger_service().list_ledger_members(
+            self.current_user(), ledger_id))
 
     def list_ledger_history(self):
         ledger_id = self._ledger_id_from_path("/history")
         if ledger_id is None:
             return
-        session, role = self.ledger_guard(ledger_id, "view")
-        if session is None:
-            return
-        self.send_json(200, ledger_store().list_history(ledger_id))
+        self._send_ledger_outcome(ledger_service().list_ledger_history(
+            self.current_user(), ledger_id))
 
     def add_ledger_transaction(self):
         ledger_id = self._ledger_id_from_path("/transactions")
         if ledger_id is None:
             return
-        session, role = self.ledger_guard(ledger_id, "write")
-        if session is None:
-            return
-        payload = self.read_payload()
-        txn_type = "income" if payload.get("type") == "income" else "expense"
-        try:
-            amount = abs(float(payload.get("amount", 0) or 0))
-        except (TypeError, ValueError):
-            self.send_json(400, {"error": "金額格式不正確"})
-            return
-        if amount <= 0:
-            self.send_json(400, {"error": "金額必須大於 0"})
-            return
-        category = str(payload.get("category", "其他")).strip()[:32] or "其他"
-        note = str(payload.get("note", "")).strip()[:255]
-        paid_by = str(payload.get("paidBy", "")).strip()[:32] or session["username"]
-        split_members = payload.get("splitMembers")
-        if not isinstance(split_members, list):
-            split_members = None
-        else:
-            valid = {m["username"] for m in ledger_store().list_members(ledger_id)}
-            split_members = [str(x) for x in split_members if str(x) in valid]
-            if not split_members:
-                split_members = None
-        txn_id = ledger_store().add_transaction(
-            ledger_id, session["username"], txn_type, amount, category, note,
-            paid_by=paid_by, split_members=split_members,
-        )
-        log_event(f"{session['username']} 在賬本 #{ledger_id} 記一筆（{category} {amount}）")
-        publish_ledger_event(ledger_id, self.current_session_sid())
-        self.send_json(201, {"id": txn_id})
+        self._send_ledger_outcome(ledger_service().add_ledger_transaction(
+            self.current_user(), ledger_id, self.read_payload))
 
     def update_ledger_info(self):
         resource = urlsplit(self.path).path
@@ -1035,23 +963,8 @@ class NotesHandler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_json(400, {"error": "Invalid ledger id"})
             return
-        # 編輯賬本資訊：擁有者/管理皆可
-        session, role = self.ledger_guard(ledger_id, "manage")
-        if session is None:
-            return
-        payload = self.read_payload()
-        ok = ledger_store().update_ledger(
-            ledger_id,
-            name=payload.get("name"),
-            icon=payload.get("icon"),
-            budget=payload.get("budget"),
-        )
-        if not ok:
-            self.send_json(400, {"error": "沒有要修改的內容"})
-            return
-        log_event(f"{session['username']} 更新賬本 #{ledger_id}")
-        publish_ledger_event(ledger_id, self.current_session_sid())
-        self.send_json(200, {"updated": ledger_id})
+        self._send_ledger_outcome(ledger_service().update_ledger_info(
+            self.current_user(), ledger_id, self.read_payload))
 
     def delete_ledger(self):
         resource = urlsplit(self.path).path
@@ -1060,151 +973,58 @@ class NotesHandler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_json(400, {"error": "Invalid ledger id"})
             return
-        session, role = self.ledger_guard(ledger_id, "manage")
-        if session is None:
-            return
-        if not ledger_store().soft_delete_ledger(ledger_id, session["username"]):
-            self.send_json(404, {"error": "账本不存在"})
-            return
-        log_event(f"{session['username']} 刪除賬本 #{ledger_id}（可復原）", "WARN")
-        publish_ledger_event(ledger_id, self.current_session_sid())
-        self.send_json(200, {"deleted": ledger_id})
+        self._send_ledger_outcome(ledger_service().delete_ledger(
+            self.current_user(), ledger_id))
 
     def update_ledger_transaction(self):
         ledger_id = self._ledger_id_from_path("/transactions/")
         if ledger_id is None:
             return
-        session, role = self.ledger_guard(ledger_id, "edit")
-        if session is None:
-            return
         parts = urlsplit(self.path).path.split("/transactions/")
-        try:
-            txn_id = int(parts[1])
-        except (IndexError, ValueError):
-            self.send_json(400, {"error": "Invalid transaction id"})
-            return
-        payload = self.read_payload()
-        changes = {}
-        for key in ("note", "category", "amount", "type", "split_members"):
-            if key in payload:
-                changes[key] = payload[key]
-        if "splitMembers" in payload:
-            valid = {m["username"] for m in ledger_store().list_members(ledger_id)}
-            raw = payload.get("splitMembers")
-            changes["split_members"] = [str(x) for x in raw if str(x) in valid] if isinstance(raw, list) else None
-        if not changes:
-            self.send_json(400, {"error": "沒有要修改的內容"})
-            return
-        ok = ledger_store().update_transaction(ledger_id, txn_id, session["username"], changes)
-        if not ok:
-            self.send_json(400, {"error": "資料不合法或交易不存在"})
-            return
-        log_event(f"{session['username']} 修改賬本 #{ledger_id} 的交易 #{txn_id}")
-        publish_ledger_event(ledger_id, self.current_session_sid())
-        self.send_json(200, {"updated": txn_id})
+        txn_ref = parts[1] if len(parts) > 1 else ""
+        self._send_ledger_outcome(ledger_service().update_ledger_transaction(
+            self.current_user(), ledger_id, txn_ref, self.read_payload))
 
     def delete_ledger_transaction(self):
         ledger_id = self._ledger_id_from_path("/transactions/")
         if ledger_id is None:
             return
-        session, role = self.ledger_guard(ledger_id, "delete")
-        if session is None:
-            return
         parts = urlsplit(self.path).path.split("/transactions/")
-        try:
-            txn_id = int(parts[1])
-        except (IndexError, ValueError):
-            self.send_json(400, {"error": "Invalid transaction id"})
-            return
-        snapshot = ledger_store().soft_delete_transaction(ledger_id, txn_id, session["username"])
-        if snapshot is None:
-            self.send_json(404, {"error": "交易不存在"})
-            return
-        log_event(f"{session['username']} 刪除賬本 #{ledger_id} 的交易 #{txn_id}（已備份可復原）", "WARN")
-        publish_ledger_event(ledger_id, self.current_session_sid())
-        self.send_json(200, {"deleted": txn_id})
+        txn_ref = parts[1] if len(parts) > 1 else ""
+        self._send_ledger_outcome(ledger_service().delete_ledger_transaction(
+            self.current_user(), ledger_id, txn_ref))
 
     def add_ledger_member(self):
         ledger_id = self._ledger_id_from_path("/members")
         if ledger_id is None:
             return
-        session, role = self.ledger_guard(ledger_id, "invite")
-        if session is None:
-            return
-        payload = self.read_payload()
-        username = str(payload.get("username", "")).strip()
-        new_role = str(payload.get("role", "viewer"))
-        if new_role not in LEDGER_ROLE_RANK or new_role == "owner":
-            self.send_json(400, {"error": "權限不合法"})
-            return
-        if username == session["username"]:
-            self.send_json(400, {"error": "自己已經在名單中"})
-            return
-        if not find_user(username):
-            self.send_json(404, {"error": "找不到該使用者"})
-            return
-        # admin 不能授權 admin
-        if new_role == "admin" and role != "owner":
-            self.send_json(403, {"error": "只有擁有者能授予管理權限"})
-            return
-        ledger_store().set_member_role(ledger_id, username, new_role)
-        log_event(f"{session['username']} 邀請 {username} 加入賬本 #{ledger_id}（{new_role}）")
-        publish_ledger_event(ledger_id, self.current_session_sid(), member_usernames=[username])
-        self.send_json(200, {"members": ledger_store().list_members(ledger_id)})
+        self._send_ledger_outcome(ledger_service().add_ledger_member(
+            self.current_user(), ledger_id, self.read_payload))
 
     def remove_ledger_member(self):
         ledger_id = self._ledger_id_from_path("/members/")
         if ledger_id is None:
             return
-        session, role = self.ledger_guard(ledger_id, "invite")
-        if session is None:
-            return
-        username = unquote(urlsplit(self.path).path.split("/members/", 1)[1])
-        if not ledger_store().remove_member(ledger_id, username):
-            self.send_json(404, {"error": "對方不在名單中或為擁有者"})
-            return
-        log_event(f"{session['username']} 移除賬本 #{ledger_id} 成員 {username}", "WARN")
-        publish_ledger_event(ledger_id, self.current_session_sid(), member_usernames=[username])
-        self.send_json(200, {"members": ledger_store().list_members(ledger_id)})
+        member = unquote(urlsplit(self.path).path.split("/members/", 1)[1])
+        self._send_ledger_outcome(ledger_service().remove_ledger_member(
+            self.current_user(), ledger_id, member))
 
     def restore_ledger_history(self):
         ledger_id = self._ledger_id_from_path("/restore")
         if ledger_id is None:
             return
-        session = self.current_user()
-        if not session:
-            self.send_json(401, {"error": "Authentication required"})
-            return
-        # 只有擁有者能復原
-        if ledger_store().role_of(ledger_id, session["username"]) != "owner":
-            self.send_json(403, {"error": "只有擁有者可以復原"})
-            return
-        payload = self.read_payload()
-        try:
-            history_id = int(payload.get("historyId"))
-        except (TypeError, ValueError):
-            self.send_json(400, {"error": "Invalid history id"})
-            return
-        ok = ledger_store().restore_transaction(ledger_id, history_id, session["username"])
-        if not ok:
-            self.send_json(404, {"error": "記錄不存在或無法復原"})
-            return
-        log_event(f"{session['username']} 復原賬本 #{ledger_id} 的記錄 #{history_id}", "WARN")
-        publish_ledger_event(ledger_id, self.current_session_sid())
-        self.send_json(200, {"restored": history_id})
+        self._send_ledger_outcome(ledger_service().restore_ledger_history(
+            self.current_user(), ledger_id, self.read_payload))
 
     def ledger_settlement(self):
         ledger_id = self._ledger_id_from_path("/settlement")
         if ledger_id is None:
             return
-        session, role = self.ledger_guard(ledger_id, "view")
-        if session is None:
-            return
         query = parse_qs(urlsplit(self.path).query)
         start = (query.get("start") or [""])[0].strip() or None
         end = (query.get("end") or [""])[0].strip() or None
-        transfers = ledger_store().settlement(ledger_id, start=start, end=end)
-        self.send_json(200, {"transfers": transfers, "start": start, "end": end})
+        self._send_ledger_outcome(ledger_service().ledger_settlement(
+            self.current_user(), ledger_id, start, end))
 
     def _ledger_id_from_path(self, suffix):
         resource = urlsplit(self.path).path

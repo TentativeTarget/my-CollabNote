@@ -257,7 +257,7 @@ def build_frozen(out_dir, mysql_dir=None, empty_data=False, include_data=True):
         shutil.rmtree(work, ignore_errors=True)
 
     # PyInstaller 不會自動帶入外部 schema；MySQL 模式首次啟動需要它。
-    for name in ("database.py", "schema.sql"):
+    for name in ("database.py", "ledger_service.py", "schema.sql"):
         shutil.copy2(REPO / name, target / name)
     if mysql_dir:
         copy_runtime_data(target, include_data=include_data)
@@ -301,7 +301,7 @@ def build_embed(out_dir):
     (runtime / "python312._pth").write_text(
         "python312.zip\r\n.\r\nLib\\site-packages\r\n", encoding="ascii")
 
-    for name in ("server.py", "monitor.py", "database.py", "schema.sql"):
+    for name in ("server.py", "monitor.py", "database.py", "ledger_service.py", "schema.sql"):
         shutil.copy2(REPO / name, target / name)
     write_docs(target, "win")
     return target

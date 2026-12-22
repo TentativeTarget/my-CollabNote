@@ -8,7 +8,7 @@
 驗證重點：
   * 從「乾淨檢出」副本（只有 git 追蹤檔案 + monitor-tests.py，沒有 .env、
     users.json、notes.json、data/、.local/）以 --plain 跑完整案例。
-  * 臨時後端只複製 server.py + database.py；強制 COLLABNOTE_STORAGE=json；
+  * 臨時後端只複製 server.py + database.py + ledger_service.py；強制 COLLABNOTE_STORAGE=json；
     父環境的 COLLABNOTE_* 與 PYTHONPATH 都不會被傳入（以 DB／代理 TCP canary
     與 PIL 陷阱模組驗證），所有測試資料都寫進暫存目錄。
   * 指定的 --port 若已被（就算會回健康 200 的）服務占用，必須在啟動前拒絕；
@@ -297,7 +297,7 @@ def case_delivery(ctx):
     for banned in (".env", "users.json", "notes.json", "ledgers.json", "data", ".local",
                    "node_modules", "dist"):
         assert not (clean / banned).exists(), "乾淨副本不應含私有／本機資料：%s" % banned
-    for needed in ("monitor-tests.py", "server.py", "database.py", "monitor.py",
+    for needed in ("monitor-tests.py", "server.py", "database.py", "ledger_service.py", "monitor.py",
                    "requirements.txt", ".env.example"):
         assert (clean / needed).is_file(), "乾淨副本缺少 %s" % needed
 
@@ -343,6 +343,7 @@ def case_env_builder(ctx):
     assert "PYTHONPATH" not in env and "ELECTRON_RUN_AS_NODE" not in env
     assert env["PATH"] == base["PATH"] and env["HOME"] == base["HOME"], "不應清掉無關環境"
     assert "database.py" in module.SERVER_DEPENDENCIES
+    assert "ledger_service.py" in module.SERVER_DEPENDENCIES
     return "只保留白名單設定；COLLABNOTE_DB_*、token、PYTHONPATH 均未傳入"
 
 
@@ -389,6 +390,7 @@ def case_readiness_owned(ctx):
     fake_src = work / "fake-sleep-src"
     fake_src.mkdir(parents=True, exist_ok=True)
     (fake_src / "database.py").write_text("# fake dependency\n", encoding="utf-8")
+    (fake_src / "ledger_service.py").write_text("# fake dependency\n", encoding="utf-8")
     (fake_src / "server.py").write_text(
         "import os, time\n"
         "from pathlib import Path\n"
@@ -452,6 +454,7 @@ def case_startup_failure(ctx):
     fake_src = work / "fake-fail-src"
     fake_src.mkdir(parents=True, exist_ok=True)
     (fake_src / "database.py").write_text("# fake dependency\n", encoding="utf-8")
+    (fake_src / "ledger_service.py").write_text("# fake dependency\n", encoding="utf-8")
     (fake_src / "server.py").write_text(
         "import os, sys\n"
         "from pathlib import Path\n"
@@ -520,7 +523,7 @@ def case_clean_full_run(ctx):
     try:
         assert kept.is_dir()
         assert str(kept.resolve()).startswith(str(ctx["tmp_default"].resolve()) + os.sep), kept
-        for name in ("server.py", "database.py"):
+        for name in ("server.py", "database.py", "ledger_service.py"):
             assert (kept / name).is_file(), "暫存目錄缺 %s" % name
             assert sha256_file(kept / name) == sha256_file(clean / name), \
                 "暫存目錄的 %s 不是原始模組的複本" % name
@@ -539,7 +542,7 @@ def case_clean_full_run(ctx):
     finally:
         shutil.rmtree(kept, ignore_errors=True)
     assert not selftest_dirs(ctx["tmp_default"]), "測試結束仍有暫存目錄殘留"
-    return "%d/%d 通過（%.1fs）；有 server.py+database.py 複本、JSON 落地、無 MySQL 字樣" % (
+    return "%d/%d 通過（%.1fs）；有 server.py+database.py+ledger_service.py 複本、JSON 落地、無 MySQL 字樣" % (
         passed, total, elapsed)
 
 

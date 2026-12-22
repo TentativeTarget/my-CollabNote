@@ -2,7 +2,7 @@
 """CollabNote 功能測試監控器：單一檔案就能把整套後端功能測試跑完。
 
 這是趣味性質的自檢工具，會隨專案一起版本控管；正式產品流程不需要它。
-執行時會把 server.py、database.py 複製到暫存目錄，強制以 JSON 儲存開一個臨時後端，
+執行時會把 server.py、database.py、ledger_service.py 複製到暫存目錄，強制以 JSON 儲存開一個臨時後端，
 不繼承父行程的資料庫設定或 PYTHONPATH，所有測試資料都只寫進該暫存目錄，
 再依序跑過註冊、登入、個人資料、筆記、權限、好友、在線狀態、即時事件、
 圖片上傳、監控端點與資料落地等測試；畫面沿用 monitor.py 的終端監視器風格。
@@ -1076,7 +1076,7 @@ class PlainReporter:
 
 # 臨時後端只複製執行所需的後端模組。monitor.py 只在互動畫面需要，而臨時後端
 # 已用 COLLABNOTE_MONITOR_WINDOW=0 關閉監控視窗，所以不屬於必要依賴。
-SERVER_DEPENDENCIES = ("server.py", "database.py")
+SERVER_DEPENDENCIES = ("server.py", "database.py", "ledger_service.py")
 STARTUP_TIMEOUT = 30.0
 
 
@@ -1146,7 +1146,8 @@ def build_local_server_env(port, base_env=None):
 
     父環境的 COLLABNOTE_* 全部移除（包括 COLLABNOTE_DB_*、COLLABNOTE_STORAGE、
     COLLABNOTE_MONITOR_TOKEN 等），再明確指定 JSON 儲存與 127.0.0.1。PYTHONPATH
-    也移除，讓 server.py 只會從自己的暫存目錄 import 這次複製的 database.py。
+    也移除，讓 server.py 只會從自己的暫存目錄 import 這次複製的 database.py 與
+    ledger_service.py。
     """
     env = dict(os.environ if base_env is None else base_env)
     for name in list(env):

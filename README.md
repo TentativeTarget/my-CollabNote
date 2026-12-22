@@ -254,9 +254,10 @@ node tests/p3-11-dom-smoke.js       # 页面集成烟雾测试
 
 最后两条是纯 Node 自检，不需要 Electron、后端或网络。
 
-- `test:p1-01` 是隔离回归：用 `git ls-files` 把已跟踪的代码拷进系统临时目录，清掉 `COLLABNOTE_*` 和 `PYTHONPATH`，以 `--plain` 跑完整套 `monitor-tests.py`，核对临时后端只复制 `server.py` 和 `database.py`、强制 JSON 存储与 `127.0.0.1`、数据只进临时目录、退出后清理，以及 `--port` 被占用时启动前拒绝。它不连数据库，也不动仓库里的 `users.json` / `notes.json` / `data/`。需要 git、`python3` 和 `requirements.txt` 里的 Pillow、bleach；Windows 没有 `python3` 命令时，用 `python tests/p1-01-isolation-selftest.py` 直接启动。`P1_01_PYTHON` 只决定自检内部用哪个解释器跑 `monitor-tests.py`，不能代替 `npm run test:p1-01` 开头的 `python3` 命令。
+- `test:p1-01` 是隔离回归：用 `git ls-files` 把已跟踪的代码拷进系统临时目录，清掉 `COLLABNOTE_*` 和 `PYTHONPATH`，以 `--plain` 跑完整套 `monitor-tests.py`，核对临时后端只复制 `server.py`、`database.py` 和 `ledger_service.py`、强制 JSON 存储与 `127.0.0.1`、数据只进临时目录、退出后清理，以及 `--port` 被占用时启动前拒绝。它不连数据库，也不动仓库里的 `users.json` / `notes.json` / `data/`。需要 git、`python3` 和 `requirements.txt` 里的 Pillow、bleach；Windows 没有 `python3` 命令时，用 `python tests/p1-01-isolation-selftest.py` 直接启动。`P1_01_PYTHON` 只决定自检内部用哪个解释器跑 `monitor-tests.py`，不能代替 `npm run test:p1-01` 开头的 `python3` 命令。
 - `test:p1-05` 会真实执行 `npm start` 拉起 Electron，userData 与模拟后端都放临时目录，验证渲染进程沙箱、preload 桥接、多配置隔离、系统凭据读写和外链拦截。需要能打开窗口的图形会话；不读写已有 userData，也不调用系统浏览器。
-- `monitor-tests.py` 默认是隔离的：复制 `server.py`、`database.py` 到系统临时目录，清掉父进程的 `COLLABNOTE_*` 与 `PYTHONPATH`，显式设 `COLLABNOTE_STORAGE=json`、`COLLABNOTE_HOST=127.0.0.1`，自动挑空闲端口（或用 `--port`；端口已有服务时会拒绝启动，不会误连）。测试账号、笔记与上传都写进该临时目录，结束后删除；`--keep` 会保留供检查。非交互终端自动逐行输出，也可显式 `--plain`；另有 `--only 关键字`、`--skip 关键字`、`--list`、`--verbose`、`--exit-when-done`。`--only` / `--skip` 会跳过有前后依赖的用例，可能连带失败。用例覆盖账号、个人资料、笔记 CRUD、协作权限、好友、在线状态、即时事件、图片上传、监控端点和数据落地；账本与双客户端同步不在其中。
+- `monitor-tests.py` 默认是隔离的：复制 `server.py`、`database.py`、`ledger_service.py` 到系统临时目录，清掉父进程的 `COLLABNOTE_*` 与 `PYTHONPATH`，显式设 `COLLABNOTE_STORAGE=json`、`COLLABNOTE_HOST=127.0.0.1`，自动挑空闲端口（或用 `--port`；端口已有服务时会拒绝启动，不会误连）。测试账号、笔记与上传都写进该临时目录，结束后删除；`--keep` 会保留供检查。非交互终端自动逐行输出，也可显式 `--plain`；另有 `--only 关键字`、`--skip 关键字`、`--list`、`--verbose`、`--exit-when-done`。`--only` / `--skip` 会跳过有前后依赖的用例，可能连带失败。用例覆盖账号、个人资料、笔记 CRUD、协作权限、好友、在线状态、即时事件、图片上传、监控端点和数据落地；账本与双客户端同步不在其中。
+- `tests/p3-13-ledger-contract.py` 是账本 HTTP 契约（12 项）。它拒绝直接在 Git 检出中运行；须把后端和测试复制到项目 `.local` 下的独立目录，新建副本内的 `P3_13_CONTRACT_RUN_ROOT`，并显式设 `P3_13_CONTRACT_ISOLATED=1`。JSON 模式剥离父进程的 `COLLABNOTE_*` / `PYTHONPATH`，只写全新运行目录并通过 `127.0.0.1` 访问。MySQL 模式须按测试文件头部说明额外显式提供空的 `p3_13_test_*` 测试库。
 - **`--url` 会写进现成后端**：`python3 monitor-tests.py --url <地址>` 不启动临时后端，也没有隔离或清理，完整跑下来会注册测试账号，并写入测试笔记、好友申请、头像和图片等数据。`--url` 只对一次性测试后端使用；想安全回归就用默认（不带 `--url`）的临时后端。
 
 [↑ 回到顶部](#collabnote)
@@ -323,6 +324,7 @@ my-electron-app/
 ├── preload.js                 安全桥接（sandbox 下只暴露 collabNoteApi）
 ├── server.py                  后端：认证、好友、笔记、账本、上传
 ├── database.py                存储层：MySQL 与 JSON 两套实现
+├── ledger_service.py          账本业务与权限判断（无 HTTP 依赖）
 ├── schema.sql                 建表脚本（MySQL 模式自动执行）
 ├── migrate_json_to_mysql.py   JSON → MySQL 迁移（支持 --dry-run）
 ├── monitor.py                 终端监控器

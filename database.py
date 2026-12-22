@@ -10,10 +10,42 @@ import os
 import re
 import sys
 from pathlib import Path
+from functools import wraps
+from threading import RLock
 
 
 class StorageConfigError(RuntimeError):
     pass
+
+
+_json_ledger_lock = RLock()
+
+
+def _serialize_json_mutation(method):
+    @wraps(method)
+    def locked(*args, **kwargs):
+        with _json_ledger_lock:
+            return method(*args, **kwargs)
+    return locked
+
+
+def transaction_snapshot(row):
+    """Expose both legacy spellings of the historical transaction fields."""
+    snapshot = dict(row)
+    for camel, snake in (("paidBy", "paid_by"), ("splitMembers", "split_members"),
+                         ("occurredAt", "occurred_at"), ("createdBy", "created_by")):
+        value = row.get(camel, row.get(snake))
+        if camel == "splitMembers":
+            if isinstance(value, str):
+                try:
+                    value = json.loads(value)
+                except ValueError:
+                    value = None
+            value = value if isinstance(value, list) else []
+        snapshot[camel] = snapshot[snake] = value
+    snapshot["deleted_at"] = row.get("deleted_at")
+    snapshot["deleted"] = True
+    return snapshot
 
 
 class JsonStorage:
@@ -100,6 +132,7 @@ class JsonLedgerStore:
         result.sort(key=lambda x: -x["id"])
         return result
 
+    @_serialize_json_mutation
     def create_ledger(self, owner, name, icon="fa-book", budget=0):
         ledgers = self._all()
         new_id = max([int(l.get("id", 0)) for l in ledgers] or [0]) + 1
@@ -128,16 +161,29 @@ class JsonLedgerStore:
         ledger = self._find(self._all(), ledger_id)
         if not ledger:
             return []
-        return [{"username": u, "role": r} for u, r in (ledger.get("members") or {}).items()]
+        profiles = {u["username"]: u for u in JsonStorage(self.base_dir).load_users()}
+        return [{"username": u, "role": r,
+                 "displayName": profiles.get(u, {}).get("displayName") or u,
+                 "title": profiles.get(u, {}).get("title") or "团队成员",
+                 "avatarUrl": f"/api/users/{u}/avatar" if profiles.get(u, {}).get("avatarFile") else None}
+                for u, r in (ledger.get("members") or {}).items()]
 
+    @_serialize_json_mutation
     def set_member_role(self, ledger_id, username, role):
         ledgers = self._all()
         ledger = self._find(ledgers, ledger_id)
         if not ledger:
             raise StorageConfigError(f"Unknown ledger: {ledger_id!r}")
-        ledger.setdefault("members", {})[username] = role
+        members = ledger.setdefault("members", {})
+        if role != "owner" and (ledger.get("owner", "").casefold() == username.casefold()
+                                or any(r == "owner" and u.casefold() == username.casefold()
+                                       for u, r in members.items())):
+            return False
+        members[username] = role
         self._write(ledgers)
+        return True
 
+    @_serialize_json_mutation
     def remove_member(self, ledger_id, username):
         ledgers = self._all()
         ledger = self._find(ledgers, ledger_id)
@@ -157,8 +203,10 @@ class JsonLedgerStore:
         rows = ledger.get("transactions") or []
         if not include_deleted:
             rows = [t for t in rows if not t.get("deleted_at")]
-        return list(reversed(rows))
+        return [dict(t, deleted=bool(t.get("deleted_at")), deleted_at=t.get("deleted_at"))
+                for t in reversed(rows)]
 
+    @_serialize_json_mutation
     def add_transaction(self, ledger_id, username, txn_type, amount, category, note, paid_by=None, split_members=None):
         ledgers = self._all()
         ledger = self._find(ledgers, ledger_id)
@@ -175,6 +223,7 @@ class JsonLedgerStore:
         self._write(ledgers)
         return new_id
 
+    @_serialize_json_mutation
     def update_transaction(self, ledger_id, txn_id, username, changes):
         ledgers = self._all()
         ledger = self._find(ledgers, ledger_id)
@@ -203,6 +252,7 @@ class JsonLedgerStore:
             return True
         return None
 
+    @_serialize_json_mutation
     def update_ledger(self, ledger_id, name=None, icon=None, budget=None):
         ledgers = self._all()
         ledger = self._find(ledgers, ledger_id)
@@ -220,6 +270,7 @@ class JsonLedgerStore:
         self._write(ledgers)
         return True
 
+    @_serialize_json_mutation
     def soft_delete_ledger(self, ledger_id, username):
         ledgers = self._all()
         ledger = self._find(ledgers, ledger_id)
@@ -239,6 +290,7 @@ class JsonLedgerStore:
         self._write(ledgers)
         return True
 
+    @_serialize_json_mutation
     def soft_delete_transaction(self, ledger_id, txn_id, username):
         ledgers = self._all()
         ledger = self._find(ledgers, ledger_id)
@@ -248,7 +300,7 @@ class JsonLedgerStore:
             if int(t.get("id", 0)) != int(txn_id) or t.get("deleted_at"):
                 continue
             t["deleted_at"] = datetime.now().isoformat()
-            snapshot = dict(t)
+            snapshot = transaction_snapshot(t)
             ledger.setdefault("history", []).insert(0, {
                 "id": len(ledger.get("history", [])) + 1, "action": "delete",
                 "entityType": "transaction", "entityId": txn_id,
@@ -260,20 +312,33 @@ class JsonLedgerStore:
 
     def list_history(self, ledger_id):
         ledger = self._find(self._all(), ledger_id)
-        return list(ledger.get("history") or []) if ledger else []
+        entries = []
+        for entry in (ledger.get("history") or []) if ledger else []:
+            if entry.get("entityType") == "transaction" and isinstance(entry.get("snapshot"), dict):
+                entry = dict(entry, snapshot=transaction_snapshot(entry["snapshot"]))
+            entries.append(entry)
+        return entries
 
+    @_serialize_json_mutation
     def restore_transaction(self, ledger_id, history_id, username):
         ledgers = self._all()
         ledger = self._find(ledgers, ledger_id)
-        if not ledger:
+        if not ledger or ledger.get("deleted_at"):
             return False
         entry = next((h for h in (ledger.get("history") or []) if int(h.get("id", 0)) == int(history_id)), None)
-        if not entry:
+        if not entry or entry.get("action") != "delete" or entry.get("entityType") != "transaction":
             return False
         txn_id = entry.get("entityId")
+        latest = next((h for h in ledger.get("history", []) if h.get("entityType") == "transaction"
+                       and h.get("entityId") == txn_id and h.get("action") in ("delete", "restore")), None)
+        if latest != entry:
+            return False
         for t in ledger.get("transactions") or []:
-            if int(t.get("id", 0)) == int(txn_id):
+            if t.get("id") == txn_id and t.get("deleted_at"):
                 t["deleted_at"] = None
+                ledger["history"].insert(0, {"id": max(h["id"] for h in ledger["history"]) + 1,
+                    "action": "restore", "entityType": "transaction", "entityId": txn_id,
+                    "snapshot": None, "actor": username, "createdAt": datetime.now().isoformat()})
                 self._write(ledgers)
                 return True
         return False
@@ -695,7 +760,8 @@ class LedgerStore:
                 if uid is None:
                     return None
                 cursor.execute(
-                    "SELECT role FROM ledger_members WHERE ledger_id=%s AND user_id=%s",
+                    "SELECT m.role FROM ledger_members m JOIN ledgers l ON l.id=m.ledger_id "
+                    "WHERE m.ledger_id=%s AND m.user_id=%s AND l.deleted_at IS NULL",
                     (ledger_id, uid),
                 )
                 row = cursor.fetchone()
@@ -734,6 +800,11 @@ class LedgerStore:
                     uid = self._uid(cursor, username)
                     if uid is None:
                         raise StorageConfigError(f"Unknown user: {username!r}")
+                    cursor.execute("SELECT l.owner_id, m.role FROM ledgers l LEFT JOIN ledger_members m ON m.ledger_id=l.id AND m.user_id=%s WHERE l.id=%s FOR UPDATE", (uid, ledger_id))
+                    existing = cursor.fetchone()
+                    if existing and (existing["owner_id"] == uid or existing["role"] == "owner") and role != "owner":
+                        connection.rollback()
+                        return False
                     cursor.execute("""
                         INSERT INTO ledger_members (ledger_id, user_id, role)
                         VALUES (%s, %s, %s)
@@ -743,6 +814,7 @@ class LedgerStore:
             except Exception:
                 connection.rollback()
                 raise
+        return True
 
     def remove_member(self, ledger_id, username):
         with self.storage.connection() as connection:
@@ -796,6 +868,7 @@ class LedgerStore:
                         "paidBy": row["paid_by_name"] or row["created_name"],
                         "splitMembers": splits or [],
                         "deleted": row["deleted_at"] is not None,
+                        "deleted_at": row["deleted_at"].isoformat() if row["deleted_at"] else None,
                     })
                 return result
 
@@ -925,9 +998,12 @@ class LedgerStore:
                 with connection.cursor() as cursor:
                     uid = self._uid(cursor, username)
                     cursor.execute("""
-                        SELECT id, ledger_id, type, amount, category, note, created_by, occurred_at,
-                               paid_by, split_members
-                        FROM transactions WHERE id=%s AND ledger_id=%s AND deleted_at IS NULL
+                        SELECT t.id, t.type, t.amount, t.category, t.note, t.occurred_at,
+                               creator.username AS created_name, payer.username AS paid_name,
+                               t.split_members
+                        FROM transactions t JOIN users creator ON creator.id=t.created_by
+                        LEFT JOIN users payer ON payer.id=t.paid_by
+                        WHERE t.id=%s AND t.ledger_id=%s AND t.deleted_at IS NULL FOR UPDATE
                     """, (txn_id, ledger_id))
                     row = cursor.fetchone()
                     if not row:
@@ -942,12 +1018,16 @@ class LedgerStore:
                             splits = json.loads(splits)
                         except (ValueError, TypeError):
                             splits = None
-                    snapshot = {
+                    cursor.execute("SELECT deleted_at FROM transactions WHERE id=%s", (txn_id,))
+                    deleted_at = cursor.fetchone()["deleted_at"]
+                    snapshot = transaction_snapshot({
                         "id": row["id"], "type": row["type"], "amount": float(row["amount"]),
                         "category": row["category"], "note": row["note"],
-                        "paid_by": row["paid_by"], "split_members": splits or [],
+                        "createdBy": row["created_name"],
+                        "paidBy": row["paid_name"] or row["created_name"], "splitMembers": splits or [],
                         "occurred_at": row["occurred_at"].isoformat() if row["occurred_at"] else None,
-                    }
+                        "deleted_at": deleted_at.isoformat(),
+                    })
                     cursor.execute("""
                         INSERT INTO ledger_history (ledger_id, action, entity_type, entity_id, snapshot, actor_id)
                         VALUES (%s, 'delete', 'transaction', %s, %s, %s)
@@ -977,6 +1057,10 @@ class LedgerStore:
                             snap = json.loads(snap)
                         except (ValueError, TypeError):
                             snap = None
+                    if row["entity_type"] == "transaction" and isinstance(snap, dict):
+                        if isinstance(snap.get("paid_by"), int) and "paidBy" not in snap:
+                            snap["paidBy"] = self._uname(cursor, snap["paid_by"])
+                        snap = transaction_snapshot(snap)
                     result.append({
                         "id": row["id"],
                         "action": row["action"],
@@ -995,17 +1079,27 @@ class LedgerStore:
                 with connection.cursor() as cursor:
                     uid = self._uid(cursor, username)
                     cursor.execute(
-                        "SELECT entity_id FROM ledger_history WHERE id=%s AND ledger_id=%s AND action='delete'",
+                        "SELECT entity_id FROM ledger_history WHERE id=%s AND ledger_id=%s AND action='delete' AND entity_type='transaction'",
                         (history_id, ledger_id),
                     )
                     row = cursor.fetchone()
                     if not row or row["entity_id"] is None:
                         return False
+                    cursor.execute("SELECT deleted_at FROM transactions WHERE id=%s AND ledger_id=%s FOR UPDATE", (row["entity_id"], ledger_id))
+                    transaction = cursor.fetchone()
+                    if not transaction or transaction["deleted_at"] is None:
+                        return False
+                    cursor.execute("SELECT id FROM ledger_history WHERE ledger_id=%s AND entity_type='transaction' AND entity_id=%s AND action IN ('delete','restore') ORDER BY id DESC LIMIT 1 FOR UPDATE", (ledger_id, row["entity_id"]))
+                    latest = cursor.fetchone()
+                    if not latest or latest["id"] != history_id:
+                        return False
                     cursor.execute(
-                        "UPDATE transactions SET deleted_at=NULL, deleted_by=NULL WHERE id=%s AND ledger_id=%s",
+                        "UPDATE transactions SET deleted_at=NULL, deleted_by=NULL WHERE id=%s AND ledger_id=%s AND deleted_at IS NOT NULL",
                         (row["entity_id"], ledger_id),
                     )
                     restored = cursor.rowcount
+                    if not restored:
+                        return False
                     cursor.execute("""
                         INSERT INTO ledger_history (ledger_id, action, entity_type, entity_id, actor_id)
                         VALUES (%s, 'restore', 'transaction', %s, %s)
