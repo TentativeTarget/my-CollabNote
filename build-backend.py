@@ -11,6 +11,7 @@ macOS / Linux 用 PyInstaller 凍結成單一資料夾；Windows 用官方嵌入
 """
 
 import argparse
+import hashlib
 import os
 import pathlib
 import platform
@@ -25,14 +26,11 @@ import zipfile
 
 REPO = pathlib.Path(__file__).resolve().parent
 DEFAULT_OUT = REPO / "dist" / "backend"
-MYSQL_DIR_CANDIDATES = (
-    REPO.parent / "Documents" / "OH-WorkSpace" / "邺珞-mysql",
-    REPO.parent / "OH-WorkSpace" / "邺珞-mysql",
-)
 SERVER_NAME = "CollabNote-Server"
 EMBED_VERSION = "3.12.10"
-EMBED_URL = ("https://registry.npmmirror.com/-/binary/python/%s/python-%s-embed-amd64.zip"
+EMBED_URL = ("https://www.python.org/ftp/python/%s/python-%s-embed-amd64.zip"
              % (EMBED_VERSION, EMBED_VERSION))
+EMBED_SHA256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
 PYTHON_PACKAGES = ("Pillow>=10.0", "PyMySQL>=1.1,<2", "bleach>=6.1,<7", "tinycss2>=1.2,<2", "webencodings>=0.5")
 
 MAC_LAUNCHER = "啟動後端.command"
@@ -77,15 +75,19 @@ LAUNCHER_BODY = """#!/bin/bash
 # CollabNote 後端：雙擊本檔即可啟動，會開啟終端機顯示即時日誌。
 # 需要指定連接埠時可先開終端機執行：./{launcher} 9000
 cd "$(dirname "$0")" || exit 1
-chmod +x ./{server} 2>/dev/null
-xattr -d com.apple.quarantine ./{server} 2>/dev/null
+umask 077
+export COLLABNOTE_HOST="${{COLLABNOTE_HOST:-127.0.0.1}}"
+export COLLABNOTE_STORAGE="${{COLLABNOTE_STORAGE:-json}}"
 exec ./{server} "$@"
 """
 
 WIN_LAUNCHER_BODY = """@echo off
 chcp 65001 >nul
 title CollabNote 後端
-cd /d "%~dp0"
+setlocal
+cd /d "%~dp0" || exit /b 1
+if not defined COLLABNOTE_HOST set "COLLABNOTE_HOST=127.0.0.1"
+if not defined COLLABNOTE_STORAGE set "COLLABNOTE_STORAGE=json"
 rem 讓輸出與監控視窗正確顯示中文與框線
 set PYTHONUTF8=1
 rem 需要指定連接埠時：啟動後端.bat 9000
@@ -94,6 +96,7 @@ if errorlevel 1 (
   echo.
   echo 後端已結束，按任意鍵關閉視窗...
   pause >nul
+  exit /b 1
 )
 """
 
@@ -101,9 +104,16 @@ SHARED_DOC = """資料存放位置
 ------------
 本資料夾就是後端的資料目錄，執行後會產生：
   - users.json   帳號、密碼雜湊、好友關係
+  - ledgers.json 帳本與交易
   - notes.json   筆記內文與讀寫權限
   - {data_dir}        頭像（avatars{sep}）與筆記圖片（images{sep}）
-備份時直接把整個資料夾複製走即可；換電腦也只要複製這個資料夾。
+請先停服再備份資料，勿公開含有個人資料的資料夾。
+
+獨立版預設 JSON，僅供本機 http://127.0.0.1:8765 使用。請解壓至可寫入的私人目錄。
+外接 MySQL 需自行準備資料庫與專用帳號，啟動前設定 COLLABNOTE_STORAGE=mysql，
+以及 COLLABNOTE_DB_HOST、COLLABNOTE_DB_PORT、COLLABNOTE_DB_NAME、
+COLLABNOTE_DB_USER、COLLABNOTE_DB_PASSWORD。連線失敗會停止啟動。
+MySQL 資料需另行備份。請勿把未加密的 HTTP 服務直接公開至網路。
 
 變更連接埠
 ----------
@@ -117,8 +127,7 @@ MAC_DOC = """CollabNote 後端（macOS x64 免安裝版）
 ----
 雙擊「啟動後端.command」即可。第一次雙擊若被 macOS 擋下，請在該檔上按右鍵 →「打開」。
 
-啟動後終端機會顯示本機連線地址（http://127.0.0.1:8765）與區域網連線地址，
-另外會自動開一個監控視窗（左側連線使用者、右側即時日誌）。
+請使用啟動腳本啟動，以套用本機設定。
 
 關閉
 ----
@@ -143,10 +152,7 @@ WIN_DOC = """CollabNote 後端（Windows 10/11 x64 免安裝版）
 ----
 在後端視窗按 Ctrl+C，或直接關閉該視窗，監控視窗會一起收掉。
 
-防火牆
-------
-第一次啟動時 Windows 可能詢問是否允許網路存取，選「允許」，
-同一區域網內的其他電腦與前端才能連上。
+本機使用無需開放防火牆入站連線。
 
 環境需求
 --------
@@ -181,7 +187,9 @@ def write_docs(target, platform_name, bundled=False):
         stopper = target / MAC_BUNDLE_STOPPER
         stopper.write_text(MAC_BUNDLE_STOPPER_BODY, encoding="utf-8")
         stopper.chmod(0o755)
-        doc = MAC_DOC.replace("啟動後端.command", "一鍵啟動.command")
+        doc = ("內置 MySQL 自用版，使用一鍵啟動.command，不適用獨立版的 JSON 預設。\n"
+               + MAC_DOC.replace("啟動後端.command", "一鍵啟動.command").format(
+                   data_dir="data/", sep="/", port_help="COLLABNOTE_PORT=9000 ./一鍵啟動.command"))
     elif platform_name == "win":
         body = WIN_LAUNCHER_BODY.replace("\n", "\r\n")
         (target / WIN_LAUNCHER).write_text(body, encoding="utf-8")
@@ -280,7 +288,13 @@ def build_embed(out_dir):
     try:
         archive = work / "python-embed.zip"
         print("· 下載嵌入式 Python %s…" % EMBED_VERSION)
-        download(EMBED_URL, archive)
+        cached = os.environ.get("COLLABNOTE_EMBED_ZIP")
+        if cached:
+            shutil.copyfile(cached, archive)
+        else:
+            download(EMBED_URL, archive)
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != EMBED_SHA256:
+            raise RuntimeError("嵌入式 Python SHA-256 驗證失敗")
         with zipfile.ZipFile(archive) as bundle:
             bundle.extractall(runtime)
 
@@ -299,7 +313,7 @@ def build_embed(out_dir):
 
     # 嵌入式 Python 預設看不到 site-packages，靠 ._pth 加入
     (runtime / "python312._pth").write_text(
-        "python312.zip\r\n.\r\nLib\\site-packages\r\n", encoding="ascii")
+        "python312.zip\r\n.\r\n..\r\nLib\\site-packages\r\n", encoding="ascii")
 
     for name in ("server.py", "monitor.py", "database.py", "ledger_service.py", "schema.sql"):
         shutil.copy2(REPO / name, target / name)
@@ -312,7 +326,7 @@ def main(argv=None):
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="輸出目錄（預設 dist/backend）")
     parser.add_argument("--platform", default="auto", choices=["auto", "mac", "win"],
                         help="目標平台；auto 依目前系統決定")
-    parser.add_argument("--mysql-dir", default=None, help="MySQL runtime 所在目录；macOS 默认使用工作区内的版本")
+    parser.add_argument("--mysql-dir", default=None, help="仅自用时显式提供 MySQL 目录，切勿发布附带数据库的版本")
     parser.add_argument("--empty-data", action="store_true", help="生成空白 MySQL 数据目录")
     parser.add_argument("--no-data", action="store_true", help="不复制工作区的 data/（头像、笔记图片），发布用")
     args = parser.parse_args(argv)
@@ -320,8 +334,7 @@ def main(argv=None):
     out_dir = pathlib.Path(args.out).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    default_mysql = next((path for path in MYSQL_DIR_CANDIDATES if path.is_dir()), None)
-    mysql_dir = args.mysql_dir or (str(default_mysql) if default_mysql and args.platform in ("auto", "mac") else None)
+    mysql_dir = args.mysql_dir
     if args.platform == "win":
         targets = [build_embed(out_dir)]
     elif args.platform == "mac":

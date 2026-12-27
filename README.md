@@ -269,8 +269,8 @@ node tests/p3-11-dom-smoke.js       # 页面集成烟雾测试
 只打包前端；后端要另外部署，客户端通过登录页或 `COLLABNOTE_API_URL` 连过去。
 
 ```bash
-npm run dist:mac     # dist/CollabNote-0.3.0_Beta-mac-x64.dmg
-npm run dist:win     # dist/CollabNote-0.3.0_Beta-win-x64.exe（NSIS）
+npm run dist:mac     # dist/CollabNote-0.3.1_Beta-mac-x64.dmg
+npm run dist:win     # dist/CollabNote-0.3.1_Beta-win-x64.exe（NSIS）
 npm run pack         # 只出未打包目录，方便试跑
 ```
 
@@ -299,10 +299,9 @@ python3 build-backend.py --platform win       # 任何系统都能组 Windows �
 python3 build-backend.py --out /tmp/backend   # 指定输出目录
 ```
 
-- macOS：`dist/backend/CollabNote-Backend-macOS-x86_64/`。找得到本机 MySQL runtime 时会一并打包 MySQL 8.4.11（x86_64）和数据，双击 `一鍵啟動.command` 启动、`停止後端.command` 停止；没打包 MySQL 时入口是 `啟動後端.command`，需要自己配 MySQL 环境变量（或走 JSON 模式）。Intel 原生运行，Apple Silicon 走 Rosetta 2。
-- Windows：`dist/backend/CollabNote-Backend-Windows-x64/`，双击 `啟動後端.bat`；中文文件名乱码时用同目录的 `start-backend.bat`。这版带嵌入式 Python 3.12，不带 MySQL：配好环境变量就连外部 MySQL，连不上且未显式指定存储时按默认规则回落到 JSON。
-- 会同时打开后端和监控两个窗口，关后端时监控一起收。
-- 整个文件夹就是数据目录：JSON 模式的数据在 `users.json`、`notes.json`、`ledgers.json`、`data/`，macOS 带 MySQL 的版本还有 `mysql-data/`；拷走整个文件夹就能带走数据。
+- macOS Intel 用户解压到可写目录，双击 `啟動後端.command`。Windows x64 用户双击 `start-backend.bat`，包内含嵌入式 Python 3.12。
+- v0.3.1 的两个公开包都不附带 MySQL。启动脚本默认用 JSON，仅监听 `127.0.0.1:8765`。构建公开包请加入 `--no-data`，不要指定 `--mysql-dir`。
+- 升级前先停服并备份。JSON 用户将 `users.json`、`notes.json`、`ledgers.json` 和 `data/` 复制到新服务端目录。MySQL 用户请单独备份数据库及附件，保留原库，配置 `COLLABNOTE_STORAGE=mysql` 和 `COLLABNOTE_DB_*` 后再启动。新包不会自动迁移旧库，显式指定 MySQL 时连接失败会停止启动。
 
 ### 已知限制
 
