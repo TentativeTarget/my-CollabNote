@@ -6,6 +6,7 @@ compatibility/fallback backend and for importing existing installations.
 from contextlib import contextmanager
 from datetime import datetime
 import json
+import logging
 import os
 import re
 import sys
@@ -18,6 +19,11 @@ class StorageConfigError(RuntimeError):
     pass
 
 
+class JsonStorageReadError(RuntimeError):
+    """An existing JSON store could not be read as an array."""
+
+
+_logger = logging.getLogger(__name__)
 _json_ledger_lock = RLock()
 
 
@@ -56,13 +62,31 @@ class JsonStorage:
 
     @staticmethod
     def _read(path):
-        if not path.exists():
-            return []
         try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-            return value if isinstance(value, list) else []
-        except (OSError, json.JSONDecodeError):
-            return []
+            try:
+                text = path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                # A dangling symlink is an existing entry and must not be overwritten.
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    return []
+                raise
+            value = json.loads(text)
+        except OSError as error:
+            reason = f"file read failed ({type(error).__name__})"
+        except UnicodeDecodeError:
+            reason = "invalid UTF-8 encoding"
+        except (ValueError, RecursionError):
+            reason = "invalid or unsupported JSON"
+        else:
+            if isinstance(value, list):
+                return value
+            reason = "expected a top-level JSON array"
+
+        message = f"Cannot read JSON storage {path.name}: {reason}"
+        _logger.error("%s", message)
+        raise JsonStorageReadError(message)
 
     @staticmethod
     def _write(path, records):
@@ -107,8 +131,7 @@ class JsonLedgerStore:
         self.ledgers_file = self.base_dir / "ledgers.json"
 
     def _read(self):
-        data = JsonStorage._read(self.ledgers_file)
-        return data if isinstance(data, list) else []
+        return JsonStorage._read(self.ledgers_file)
 
     def _write(self, ledgers):
         JsonStorage._write(self.ledgers_file, ledgers)
